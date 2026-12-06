@@ -37,7 +37,7 @@ public class PruneMojo extends AbstractMojo {
 	@Component(role = TychoProject.class, hint = "eclipse-plugin")
 	private TychoProject tychoProject;
 
-	/** Folder to modify, relative to the project directory. */
+	/** Folder to modify, as a project-relative path or an absolute path within a source root. */
 	@Parameter(property = "clean.sourceFolder", required = true)
 	private File sourceFolder;
 

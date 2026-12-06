@@ -86,11 +86,12 @@ automatically considered. Supply `keepTypes` for those entry points and review
 the dry run before modifying sources. This tool cannot prove the absence of
 dynamic use or preserve binary compatibility for other bundles automatically.
 
-The selected folder must be a project-relative location within a declared Tycho
-source root. Eclipse linked resources in `.project` are resolved for both source
+The selected folder must be within a declared Tycho source root, either as a
+project-relative location or as an absolute physical path, including an external
+linked source folder. Eclipse linked resources in `.project` are resolved for both source
 roots and the selected folder, including nested folder links and linked Java
-files. Use the link's project-relative name in `sourceFolder`, for example
-`vendor` or `vendor/lib`, even if its physical location is outside the project.
+files. Use either the link's project-relative name, such as `vendor` or
+`vendor/lib`, or its absolute physical path in `sourceFolder`.
 Absolute `<location>`, file `<locationURI>`, `PROJECT_LOC`,
 `PARENT-n-PROJECT_LOC` and custom variables are resolved by Tycho's Eclipse
 project model. Missing or unresolved locations fail before any edits.

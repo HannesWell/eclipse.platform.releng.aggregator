@@ -27,15 +27,45 @@ record ProjectSources(List<Path> roots, List<Path> targets) {
 		for (Path root : sourceRoots) {
 			logicalRoots.add(absolute(base, root));
 		}
-		if (selected.equals(base) || !selected.startsWith(base)
-				|| logicalRoots.stream().noneMatch(selected::startsWith)) {
-			throw new IOException("sourceFolder must be within a declared source root in the plugin project.");
-		}
 		Path description = base.resolve(".project");
 		List<Path> links = Files.exists(description) ? linkedPaths(description) : List.of();
 		EclipseProject project = Files.exists(description) ? EclipseProject.parse(description) : null;
 		List<Path> roots = resolve(logicalRoots, links, project);
-		List<Path> targets = resolve(List.of(selected), links, project);
+		List<Path> targets;
+		if (!selected.equals(base) && selected.startsWith(base)
+				&& logicalRoots.stream().anyMatch(selected::startsWith)) {
+			targets = resolve(List.of(selected), links, project);
+		} else {
+			if (selected.equals(base)) {
+				throw new IOException("sourceFolder must be within a declared source root: " + selected);
+			}
+			if (!Files.isDirectory(selected)) {
+				throw new IOException("sourceFolder is not a directory: " + selected);
+			}
+			Path physical = realSourcePath(selected);
+			if (roots.stream().noneMatch(physical::startsWith)) {
+				throw new IOException("sourceFolder must be within a declared source root: " + selected);
+			}
+			var logicalTargets = new LinkedHashSet<Path>();
+			List<Path> mappings = new ArrayList<>(logicalRoots);
+			mappings.addAll(links);
+			for (Path logical : mappings) {
+				if (logicalRoots.stream().noneMatch(logical::startsWith)) {
+					continue;
+				}
+				Path location = resourcePath(project, logical);
+				if (Files.isDirectory(location)) {
+					Path real = realSourcePath(location);
+					if (physical.startsWith(real)) {
+						logicalTargets.add(logical.resolve(real.relativize(physical)));
+					}
+				}
+			}
+			if (logicalTargets.isEmpty()) {
+				throw new IOException("Cannot map sourceFolder to a declared source root: " + selected);
+			}
+			targets = resolve(List.copyOf(logicalTargets), links, project);
+		}
 		return new ProjectSources(roots, targets);
 	}
 

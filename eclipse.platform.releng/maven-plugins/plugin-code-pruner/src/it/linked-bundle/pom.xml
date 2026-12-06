@@ -23,7 +23,7 @@
         <artifactId>@project.artifactId@</artifactId>
         <version>@project.version@</version>
         <configuration>
-          <sourceFolder>vendor</sourceFolder>
+          <sourceFolder>${project.basedir}/shared</sourceFolder>
           <sourceLevel>21</sourceLevel>
         </configuration>
         <executions>

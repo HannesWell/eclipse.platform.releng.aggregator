@@ -64,6 +64,8 @@ class ProjectSourcesTest {
 				""".formatted(directory.resolve("shared sources")));
 		String originalCaller = Files.readString(caller);
 		SourcePruner.Plan plan = plan("vendor");
+		SourcePruner.Plan physicalPlan = plan(directory.resolve("shared sources").toString());
+		assertEquals(plan.changes(), physicalPlan.changes());
 		assertTrue(Files.exists(dead), "A dry run must not change linked resources");
 		assertTrue(plan.changes().containsKey(used.toRealPath()));
 		assertTrue(plan.changes().containsKey(dead.toRealPath()));
@@ -96,7 +98,10 @@ class ProjectSourcesTest {
 				  </linkedResources>
 				</projectDescription>
 				""".formatted(directory.resolve("shared sources").toUri()));
-		plan("vendor/lib").apply();
+		SourcePruner.Plan logicalPlan = plan("vendor/lib");
+		SourcePruner.Plan physicalPlan = plan(directory.resolve("shared sources/lib").toString());
+		assertEquals(logicalPlan.changes(), physicalPlan.changes());
+		physicalPlan.apply();
 		assertFalse(Files.exists(dead));
 		assertFalse(Files.readString(used).contains("unused"));
 		assertTrue(Files.exists(other));
@@ -153,6 +158,49 @@ class ProjectSourcesTest {
 	}
 
 	@Test
+	void resolvesPhysicalTargetWithNestedLinkedResources() throws Exception {
+		write("plugin/src/app/Main.java", """
+				package app;
+				import lib.Used;
+				public class Main { public int run() { return Used.value(); } }
+				""");
+		Path used = write("external/lib/Used.java", """
+				package lib;
+				public class Used { public static int value() { return 1; } private int unused; }
+				""");
+		Path linked = write("other/Dead.java", "package lib; class Dead {}");
+		write("plugin/.project", """
+				<projectDescription>
+				  <name>plugin</name>
+				  <linkedResources>
+				    <link><name>vendor/lib/Dead.java</name><type>1</type><location>%s</location></link>
+				    <link><name>vendor</name><type>2</type>
+				      <locationURI>PARENT-1-PROJECT_LOC/external</locationURI></link>
+				  </linkedResources>
+				</projectDescription>
+				""".formatted(linked));
+		plan(directory.resolve("external/lib").toString()).apply();
+		assertFalse(Files.exists(linked));
+		assertFalse(Files.readString(used).contains("unused"));
+	}
+
+	@Test
+	void acceptsPhysicalPathInsideProjectForLinkedRoot() throws Exception {
+		write("plugin/src/app/Main.java", "package app; class Main {}");
+		Path dead = write("plugin/shared/lib/Dead.java", "package lib; class Dead {}");
+		write("plugin/.project", """
+				<projectDescription>
+				  <name>plugin</name>
+				  <linkedResources>
+				    <link><name>vendor</name><type>2</type><locationURI>PROJECT_LOC/shared</locationURI></link>
+				  </linkedResources>
+				</projectDescription>
+				""");
+		plan(directory.resolve("plugin/shared/lib").toString()).apply();
+		assertFalse(Files.exists(dead));
+	}
+
+	@Test
 	void rejectsMissingLinksAndTargetsOutsideDeclaredProjectRoots() throws Exception {
 		write("plugin/src/app/Main.java", "package app; class Main {}");
 		Path outside = write("outside/Dead.java", "class Dead {}");
@@ -167,6 +215,7 @@ class ProjectSourcesTest {
 				""");
 		assertThrows(IOException.class, () -> plan("vendor"));
 		assertThrows(IOException.class, () -> plan("../outside"));
+		assertThrows(IOException.class, () -> plan(directory.resolve("outside").toString()));
 		assertTrue(Files.exists(outside));
 	}
 }
