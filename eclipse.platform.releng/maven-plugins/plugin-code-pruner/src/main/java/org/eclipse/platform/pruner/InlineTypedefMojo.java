@@ -53,8 +53,8 @@ public class InlineTypedefMojo extends AbstractMojo {
 		try {
 			ProjectEnvironment environment = ProjectEnvironment.create(project, tychoProject, sourceLevel, encoding);
 			TypedefInliner.Plan plan = new TypedefInliner(environment, types).plan();
-			getLog().warn("Inlining changes superclass names and removes typedef subclasses. References in other "
-					+ "bundles, reflection, metadata and binary consumers are not updated.");
+			getLog().warn("Inlining changes superclass names and removes typedef subclasses. References to the "
+					+ "superclasses are not updated, including references in this bundle.");
 			for (String change : plan.renames()) {
 				getLog().info((dryRun ? "Would inline " : "Inlining ") + change);
 			}

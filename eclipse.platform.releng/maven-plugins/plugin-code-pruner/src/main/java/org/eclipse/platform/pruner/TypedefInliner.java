@@ -118,66 +118,36 @@ final class TypedefInliner {
 			aliases.put(baseBinding.getTypeDeclaration().getKey(), new Alias(subclass, superclass));
 		}
 
-		Map<Path, String> rewritten = new LinkedHashMap<>();
-		for (var entry : units.entrySet()) {
-			CompilationUnit unit = entry.getValue();
-			ASTRewrite rewrite = ASTRewrite.create(unit.getAST());
-			boolean[] changed = new boolean[1];
-			unit.accept(new ASTVisitor(true) {
-				@Override
-				public boolean visit(Javadoc node) {
-					return aliases.values().stream().noneMatch(alias -> node.getParent() == alias.superclass().declaration());
-				}
-
-				@Override
-				public boolean visit(SimpleName node) {
-					IBinding binding = node.resolveBinding();
-					ITypeBinding type = binding instanceof ITypeBinding t ? t
-							: binding instanceof IMethodBinding method && method.isConstructor()
-									? method.getDeclaringClass() : null;
-					if (type != null) {
-						Alias alias = aliases.get(type.getTypeDeclaration().getKey());
-						if (alias != null && node.getIdentifier().equals(alias.superclass().declaration().getName().getIdentifier())) {
-							rewrite.replace(node, unit.getAST().newSimpleName(
-									alias.subclass().declaration().getName().getIdentifier()), null);
-							changed[0] = true;
-						}
-					}
-					return true;
-				}
-			});
-			for (Alias alias : aliases.values()) {
-				if (alias.superclass().file().equals(entry.getKey())) {
-					Javadoc doc = alias.subclass().declaration().getJavadoc();
-					String text = doc == null ? null : sources.get(alias.subclass().file())
-							.substring(doc.getStartPosition(), doc.getStartPosition() + doc.getLength());
-					rewrite.set(alias.superclass().declaration(), TypeDeclaration.JAVADOC_PROPERTY,
-							text == null ? null : rewrite.createStringPlaceholder(text, ASTNode.JAVADOC), null);
-					if (doc != null) {
-						copyDocumentationImports(alias, unit, rewrite);
-					}
-					changed[0] = true;
-				}
-			}
-			if (changed[0]) {
-				Document document = new Document(sources.get(entry.getKey()));
-				try {
-					rewrite.rewriteAST(document, options).apply(document);
-				} catch (MalformedTreeException | BadLocationException e) {
-					throw new IOException("Cannot rewrite " + entry.getKey(), e);
-				}
-				rewritten.put(entry.getKey(), document.get());
-			}
-		}
 		Map<Path, Change> changes = new LinkedHashMap<>();
-		for (var entry : rewritten.entrySet()) {
-			changes.put(entry.getKey(), new Change(sources.get(entry.getKey()), entry.getValue()));
-		}
 		List<String> renames = new ArrayList<>();
 		for (Alias alias : aliases.values()) {
 			Path parent = alias.superclass().file();
 			Path child = alias.subclass().file();
-			changes.put(child, new Change(sources.get(child), rewritten.get(parent)));
+			CompilationUnit unit = units.get(parent);
+			ASTRewrite rewrite = ASTRewrite.create(unit.getAST());
+			TypeDeclaration base = alias.superclass().declaration();
+			String name = alias.subclass().declaration().getName().getIdentifier();
+			rewrite.replace(base.getName(), unit.getAST().newSimpleName(name), null);
+			for (MethodDeclaration method : base.getMethods()) {
+				if (method.isConstructor()) {
+					rewrite.replace(method.getName(), unit.getAST().newSimpleName(name), null);
+				}
+			}
+			Javadoc doc = alias.subclass().declaration().getJavadoc();
+			String text = doc == null ? null : sources.get(child)
+					.substring(doc.getStartPosition(), doc.getStartPosition() + doc.getLength());
+			rewrite.set(base, TypeDeclaration.JAVADOC_PROPERTY,
+					text == null ? null : rewrite.createStringPlaceholder(text, ASTNode.JAVADOC), null);
+			if (doc != null) {
+				copyDocumentationImports(alias, unit, rewrite);
+			}
+			Document document = new Document(sources.get(parent));
+			try {
+				rewrite.rewriteAST(document, options).apply(document);
+			} catch (MalformedTreeException | BadLocationException e) {
+				throw new IOException("Cannot rewrite " + parent, e);
+			}
+			changes.put(child, new Change(sources.get(child), document.get()));
 			changes.put(parent, new Change(sources.get(parent), null));
 			renames.add(alias.superclass().declaration().resolveBinding().getQualifiedName()
 					+ " -> " + alias.subclass().declaration().resolveBinding().getQualifiedName());
@@ -352,7 +322,9 @@ final class TypedefInliner {
 							Path file = staged.resolve(root.relativize(source.getKey()));
 							Files.createDirectories(file.getParent());
 							Files.writeString(file, text, environment.encoding());
-							stagedFiles.add(file);
+							if (change != null) {
+								stagedFiles.add(file);
+							}
 						}
 					}
 				}
