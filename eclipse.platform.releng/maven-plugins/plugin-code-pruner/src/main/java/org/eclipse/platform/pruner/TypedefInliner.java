@@ -5,28 +5,19 @@
 package org.eclipse.platform.pruner;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.BiConsumer;
 import java.util.stream.Stream;
 
-import org.eclipse.jdt.core.JavaCore;
-import org.eclipse.jdt.core.compiler.IProblem;
-import org.eclipse.jdt.core.dom.AST;
 import org.eclipse.jdt.core.dom.ASTNode;
-import org.eclipse.jdt.core.dom.ASTParser;
 import org.eclipse.jdt.core.dom.ASTVisitor;
 import org.eclipse.jdt.core.dom.CompilationUnit;
-import org.eclipse.jdt.core.dom.FileASTRequestor;
 import org.eclipse.jdt.core.dom.IBinding;
 import org.eclipse.jdt.core.dom.IMethodBinding;
 import org.eclipse.jdt.core.dom.ITypeBinding;
@@ -38,75 +29,44 @@ import org.eclipse.jdt.core.dom.Modifier;
 import org.eclipse.jdt.core.dom.SimpleName;
 import org.eclipse.jdt.core.dom.TypeDeclaration;
 import org.eclipse.jdt.core.dom.rewrite.ASTRewrite;
-import org.eclipse.jface.text.BadLocationException;
-import org.eclipse.jface.text.Document;
-import org.eclipse.text.edits.MalformedTreeException;
 
 final class TypedefInliner {
-	private record Change(String original, String replacement) {}
-
 	record Result(List<String> renames, Set<Path> changedFiles) {}
-
-	private void apply(Map<Path, Change> changes) throws IOException {
-		for (var entry : changes.entrySet()) {
-			if (!Files.readString(entry.getKey(), environment.encoding()).equals(entry.getValue().original())) {
-				throw new IOException("Source changed since analysis: " + entry.getKey());
-			}
-		}
-		for (var entry : changes.entrySet()) {
-			if (entry.getValue().replacement() != null) {
-				Files.writeString(entry.getKey(), entry.getValue().replacement(), environment.encoding());
-			}
-		}
-		for (var entry : changes.entrySet()) {
-			if (entry.getValue().replacement() == null) {
-				Files.delete(entry.getKey());
-			}
-		}
-	}
 
 	private record TypeSource(Path file, TypeDeclaration declaration) {}
 	private record Alias(TypeSource subclass, TypeSource superclass) {}
 
-	private final ProjectEnvironment environment;
+	private final JavaSources javaSources;
 	private final Set<String> requested;
-	private final List<Path> roots = new ArrayList<>();
-	private final Map<Path, String> sources = new LinkedHashMap<>();
 	private final Map<Path, CompilationUnit> units = new LinkedHashMap<>();
-	private final Map<String, String> options = new HashMap<>();
 
-	TypedefInliner(ProjectEnvironment environment, List<String> types) {
-		this.environment = environment;
+	TypedefInliner(ProjectEnvironment environment, List<String> types) throws IOException {
 		requested = new LinkedHashSet<>(types);
 		if (requested.size() != types.size() || requested.stream().anyMatch(name -> name == null || name.isBlank())) {
 			throw new IllegalArgumentException("Typedef names must be nonempty and unique.");
 		}
-		if (!JavaCore.getAllVersions().contains(environment.sourceLevel())) {
-			throw new IllegalArgumentException("JDT does not support Java source level " + environment.sourceLevel());
-		}
-		JavaCore.setComplianceOptions(environment.sourceLevel(), options);
-		options.put(JavaCore.COMPILER_DOC_COMMENT_SUPPORT, JavaCore.ENABLED);
+		javaSources = new JavaSources(environment, true);
 	}
 
 	Result inline() throws IOException {
-		readSources();
-		parse(roots, sources.keySet().stream().toList(), units::put);
+		units.putAll(javaSources.parse());
 		Map<String, TypeSource> types = new LinkedHashMap<>();
 		for (var entry : units.entrySet()) {
 			for (Object item : entry.getValue().types()) {
 				if (item instanceof TypeDeclaration type && type.resolveBinding() != null) {
-					types.put(type.resolveBinding().getTypeDeclaration().getKey(), new TypeSource(entry.getKey(), type));
+					types.put(type.resolveBinding().getQualifiedName(), new TypeSource(entry.getKey(), type));
 				}
 			}
 		}
-		Map<String, Alias> aliases = new LinkedHashMap<>();
+		List<Alias> aliases = new ArrayList<>();
 		Set<Path> participating = new HashSet<>();
 		for (String name : requested) {
-			TypeSource subclass = types.values().stream()
-					.filter(type -> type.declaration().resolveBinding().getQualifiedName().equals(name))
-					.findFirst().orElseThrow(() -> new IOException("Typedef subclass not found: " + name));
+			TypeSource subclass = types.get(name);
+			if (subclass == null) {
+				throw new IOException("Typedef subclass not found: " + name);
+			}
 			ITypeBinding baseBinding = subclass.declaration().resolveBinding().getSuperclass();
-			TypeSource superclass = baseBinding == null ? null : types.get(baseBinding.getTypeDeclaration().getKey());
+			TypeSource superclass = baseBinding == null ? null : types.get(baseBinding.getTypeDeclaration().getQualifiedName());
 			if (superclass == null) {
 				throw new IOException("Superclass must be a source class in this plugin: " + name);
 			}
@@ -114,12 +74,12 @@ final class TypedefInliner {
 			if (!participating.add(subclass.file()) || !participating.add(superclass.file())) {
 				throw new IOException("Typedefs cannot share or overlap source classes: " + name);
 			}
-			aliases.put(baseBinding.getTypeDeclaration().getKey(), new Alias(subclass, superclass));
+			aliases.add(new Alias(subclass, superclass));
 		}
 
-		Map<Path, Change> changes = new LinkedHashMap<>();
+		Map<Path, String> changes = new LinkedHashMap<>();
 		List<String> renames = new ArrayList<>();
-		for (Alias alias : aliases.values()) {
+		for (Alias alias : aliases) {
 			Path parent = alias.superclass().file();
 			Path child = alias.subclass().file();
 			CompilationUnit unit = units.get(parent);
@@ -133,26 +93,19 @@ final class TypedefInliner {
 				}
 			}
 			Javadoc doc = alias.subclass().declaration().getJavadoc();
-			String text = doc == null ? null : sources.get(child)
+			String text = doc == null ? null : javaSources.sources.get(child)
 					.substring(doc.getStartPosition(), doc.getStartPosition() + doc.getLength());
 			rewrite.set(base, TypeDeclaration.JAVADOC_PROPERTY,
 					text == null ? null : rewrite.createStringPlaceholder(text, ASTNode.JAVADOC), null);
 			if (doc != null) {
 				copyDocumentationImports(alias, unit, rewrite);
 			}
-			Document document = new Document(sources.get(parent));
-			try {
-				rewrite.rewriteAST(document, options).apply(document);
-			} catch (MalformedTreeException | BadLocationException e) {
-				throw new IOException("Cannot rewrite " + parent, e);
-			}
-			changes.put(child, new Change(sources.get(child), document.get()));
-			changes.put(parent, new Change(sources.get(parent), null));
+			changes.put(child, javaSources.rewrite(parent, rewrite));
+			changes.put(parent, null);
 			renames.add(alias.superclass().declaration().resolveBinding().getQualifiedName()
 					+ " -> " + alias.subclass().declaration().resolveBinding().getQualifiedName());
 		}
-		validate(changes);
-		apply(changes);
+		javaSources.apply(changes, true);
 		return new Result(List.copyOf(renames), Set.copyOf(changes.keySet()));
 	}
 
@@ -244,97 +197,6 @@ final class TypedefInliner {
 			});
 			if (refersToParent[0]) {
 				throw new IOException("Typedef documentation refers to its superclass: " + name);
-			}
-		}
-	}
-
-	private void readSources() throws IOException {
-		for (Path root : environment.roots()) {
-			if (Files.isSymbolicLink(root) || !Files.isDirectory(root)) {
-				throw new IOException("Source root must be an existing non-symlink directory: " + root);
-			}
-			Path real = root.toRealPath();
-			if (!roots.contains(real)) {
-				roots.add(real);
-			}
-		}
-		for (Path root : roots) {
-			if (roots.stream().anyMatch(other -> !other.equals(root) && root.startsWith(other))) {
-				throw new IOException("Overlapping source roots are not supported: " + root);
-			}
-			try (Stream<Path> files = Files.walk(root)) {
-				for (Path file : files.sorted().toList()) {
-					if (Files.isSymbolicLink(file)) {
-						throw new IOException("Symbolic links in source roots are not supported: " + file);
-					}
-					if (Files.isRegularFile(file) && file.toString().endsWith(".java")) {
-						sources.put(file, Files.readString(file, environment.encoding()));
-					}
-				}
-			}
-		}
-	}
-
-	private void parse(List<Path> sourceRoots, List<Path> files, BiConsumer<Path, CompilationUnit> consumer)
-			throws IOException {
-		if (files.isEmpty()) {
-			return;
-		}
-		ASTParser parser = ASTParser.newParser(AST.getJLSLatest());
-		parser.setResolveBindings(true);
-		parser.setCompilerOptions(options);
-		parser.setEnvironment(environment.classpath().stream().map(Path::toString).toArray(String[]::new),
-				sourceRoots.stream().map(Path::toString).toArray(String[]::new),
-				sourceRoots.stream().map(_ -> environment.encoding().name()).toArray(String[]::new), true);
-		List<String> errors = new ArrayList<>();
-		parser.createASTs(files.stream().map(Path::toString).toArray(String[]::new),
-				files.stream().map(_ -> environment.encoding().name()).toArray(String[]::new), new String[0],
-				new FileASTRequestor() {
-					@Override
-					public void acceptAST(String sourceFilePath, CompilationUnit unit) {
-						for (IProblem problem : unit.getProblems()) {
-							if (problem.isError()) {
-								errors.add(sourceFilePath + ":" + problem.getSourceLineNumber() + ": " + problem.getMessage());
-							}
-						}
-						consumer.accept(Path.of(sourceFilePath), unit);
-					}
-				}, null);
-		if (!errors.isEmpty()) {
-			throw new IOException("Source analysis failed; no sources were modified:\n" + String.join("\n", errors));
-		}
-	}
-
-	private void validate(Map<Path, Change> changes) throws IOException {
-		Path temporary = Files.createTempDirectory("typedef-inliner-");
-		try {
-			List<Path> stagedRoots = new ArrayList<>();
-			List<Path> stagedFiles = new ArrayList<>();
-			for (int i = 0; i < roots.size(); i++) {
-				Path root = roots.get(i);
-				Path staged = Files.createDirectory(temporary.resolve(Integer.toString(i)));
-				stagedRoots.add(staged);
-				for (var source : sources.entrySet()) {
-					if (source.getKey().startsWith(root)) {
-						Change change = changes.get(source.getKey());
-						String text = change == null ? source.getValue() : change.replacement();
-						if (text != null) {
-							Path file = staged.resolve(root.relativize(source.getKey()));
-							Files.createDirectories(file.getParent());
-							Files.writeString(file, text, environment.encoding());
-							if (change != null) {
-								stagedFiles.add(file);
-							}
-						}
-					}
-				}
-			}
-			parse(stagedRoots, stagedFiles, (_, _) -> {});
-		} finally {
-			try (Stream<Path> files = Files.walk(temporary)) {
-				for (Path file : files.sorted(Comparator.reverseOrder()).toList()) {
-					Files.delete(file);
-				}
 			}
 		}
 	}

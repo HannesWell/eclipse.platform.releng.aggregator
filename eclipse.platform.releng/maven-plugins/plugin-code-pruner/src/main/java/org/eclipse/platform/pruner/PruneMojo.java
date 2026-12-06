@@ -76,8 +76,7 @@ public class PruneMojo extends AbstractMojo {
 				getLog().warn("Unused fields and their initializer calls will be removed, even if they have side "
 						+ "effects. Set clean.preserveFieldInitializers=true to retain potentially effectful initializers.");
 			}
-			SourcePruner pruner = new SourcePruner(environment.roots(), target, environment.classpath(),
-					environment.encoding(), environment.sourceLevel(), keepTypes, preserveFieldInitializers);
+			SourcePruner pruner = new SourcePruner(environment, target, keepTypes, preserveFieldInitializers);
 			SourcePruner.Result result = pruner.prune();
 			for (String declaration : result.removedDeclarations()) {
 				getLog().info("Removed " + declaration);

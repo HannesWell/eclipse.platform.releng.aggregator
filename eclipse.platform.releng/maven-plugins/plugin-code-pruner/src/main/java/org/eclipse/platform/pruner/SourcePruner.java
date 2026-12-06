@@ -5,34 +5,21 @@
 package org.eclipse.platform.pruner;
 
 import java.io.IOException;
-import java.nio.charset.Charset;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.Collections;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Map.Entry;
 import java.util.Objects;
-import java.util.SequencedSet;
 import java.util.Set;
-import java.util.function.BiConsumer;
-import java.util.stream.Stream;
 
-import org.eclipse.jdt.core.JavaCore;
-import org.eclipse.jdt.core.compiler.IProblem;
-import org.eclipse.jdt.core.dom.AST;
 import org.eclipse.jdt.core.dom.ASTNode;
-import org.eclipse.jdt.core.dom.ASTParser;
 import org.eclipse.jdt.core.dom.ASTVisitor;
 import org.eclipse.jdt.core.dom.AbstractTypeDeclaration;
 import org.eclipse.jdt.core.dom.AnnotationTypeMemberDeclaration;
@@ -45,7 +32,6 @@ import org.eclipse.jdt.core.dom.CreationReference;
 import org.eclipse.jdt.core.dom.EnumConstantDeclaration;
 import org.eclipse.jdt.core.dom.Expression;
 import org.eclipse.jdt.core.dom.FieldDeclaration;
-import org.eclipse.jdt.core.dom.FileASTRequestor;
 import org.eclipse.jdt.core.dom.IBinding;
 import org.eclipse.jdt.core.dom.IMethodBinding;
 import org.eclipse.jdt.core.dom.ITypeBinding;
@@ -59,31 +45,9 @@ import org.eclipse.jdt.core.dom.SimpleName;
 import org.eclipse.jdt.core.dom.SuperConstructorInvocation;
 import org.eclipse.jdt.core.dom.VariableDeclarationFragment;
 import org.eclipse.jdt.core.dom.rewrite.ASTRewrite;
-import org.eclipse.jface.text.BadLocationException;
-import org.eclipse.jface.text.Document;
-import org.eclipse.text.edits.MalformedTreeException;
 
 final class SourcePruner {
-	private record Change(String original, String replacement) {
-	}
-
 	record Result(List<String> removedDeclarations, int changedFiles) {
-	}
-
-	private void apply(Map<Path, Change> changes) throws IOException {
-		// Check all files before writing, not just each individual file.
-		for (Entry<Path, Change> entry : changes.entrySet()) {
-			if (!Files.readString(entry.getKey(), encoding).equals(entry.getValue().original())) {
-				throw new IOException("Source changed since analysis: " + entry.getKey());
-			}
-		}
-		for (Entry<Path, Change> entry : changes.entrySet()) {
-			if (entry.getValue().replacement() == null) {
-				Files.delete(entry.getKey());
-			} else {
-				Files.writeString(entry.getKey(), entry.getValue().replacement(), encoding);
-			}
-		}
 	}
 
 	private static final class Declaration {
@@ -113,80 +77,41 @@ final class SourcePruner {
 		}
 	}
 
-	private final SequencedSet<Path> roots = new LinkedHashSet<>();
+	private final JavaSources sources;
 	private final Path target;
-	private final List<Path> classpath;
-	private final Charset encoding;
-	private final Map<String, String> options;
 	private final Set<String> keepTypes;
 	private final boolean preserveFieldInitializers;
-	private final Map<Path, String> sources = new LinkedHashMap<>();
 	private final Map<Path, CompilationUnit> units = new LinkedHashMap<>();
 	private final Map<ASTNode, Declaration> declarations = new IdentityHashMap<>();
 	private final Map<String, Declaration> bindings = new LinkedHashMap<>();
 
-	SourcePruner(List<Path> roots, Path target, List<Path> classpath, Charset encoding, String sourceLevel,
-			List<String> keepTypes, boolean preserveFieldInitializers) throws IOException {
-		for (Path root : roots) {
-			if (Files.isSymbolicLink(root)) {
-				throw new IOException("Symbolic source roots are not supported: " + root);
-			}
-			if (!Files.isDirectory(root)) {
-				throw new IOException("Source root does not exist: " + root);
-			}
-			Path real = root.toRealPath();
-			if (!this.roots.contains(real)) {
-				this.roots.add(real);
-			}
-		}
-		for (Path root : this.roots) {
-			if (this.roots.stream().anyMatch(other -> !other.equals(root) && root.startsWith(other))) {
-				throw new IOException("Overlapping source roots are not supported: " + root);
-			}
-		}
+	SourcePruner(ProjectEnvironment environment, Path target, List<String> keepTypes,
+			boolean preserveFieldInitializers) throws IOException {
+		sources = new JavaSources(environment, false);
 		this.target = target.toRealPath();
-		if (this.roots.stream().noneMatch(this.target::startsWith)) {
+		if (sources.roots.stream().noneMatch(this.target::startsWith)) {
 			throw new IOException("Selected folder is not within a Tycho source root: " + target);
 		}
-		this.classpath = List.copyOf(classpath);
-		this.encoding = encoding;
 		this.keepTypes = Set.copyOf(keepTypes);
 		this.preserveFieldInitializers = preserveFieldInitializers;
-		options = new HashMap<>();
-		if (!JavaCore.getAllVersions().contains(sourceLevel)) {
-			throw new IllegalArgumentException("JDT does not support Java source level " + sourceLevel
-					+ "; configure clean.sourceLevel explicitly.");
-		}
-		JavaCore.setComplianceOptions(sourceLevel, options);
-		options.put(JavaCore.COMPILER_DOC_COMMENT_SUPPORT, JavaCore.DISABLED);
 	}
 
 	Result prune() throws IOException {
-		for (Path root : roots) {
-			try (Stream<Path> files = Files.walk(root)) {
-				for (Path file : files.sorted().toList()) {
-					if (Files.isSymbolicLink(file)) {
-						throw new IOException("Symbolic links in source roots are not supported: " + file);
-					}
-					if (Files.isRegularFile(file) && file.toString().endsWith(".java")) {
-						sources.put(file, Files.readString(file, encoding));
-					}
-				}
-			}
-		}
-		parse(roots, sources.keySet().stream().toList(), units::put);
+		units.putAll(sources.parse());
 		indexDeclarations();
 		Set<Declaration> live = reachableDeclarations();
-		Map<Path, Change> changes = new LinkedHashMap<>();
+		Map<Path, String> changes = new LinkedHashMap<>();
 		List<String> removed = new ArrayList<>();
-		units.forEach((file, unit) -> {
+		for (var entry : units.entrySet()) {
+			Path file = entry.getKey();
+			CompilationUnit unit = entry.getValue();
 			if (!isTarget(file)) {
-				return;
+				continue;
 			}
 			ASTRewrite rewrite = ASTRewrite.create(unit.getAST());
 			Set<ASTNode> dead = Collections.newSetFromMap(new IdentityHashMap<>());
 			declarations.values().stream().filter(d -> d.file.equals(file) && !live.contains(d))
-			.forEach(d -> dead.add(d.node));
+					.forEach(d -> dead.add(d.node));
 			for (Declaration declaration : bindings.values()) {
 				if (dead.contains(declaration.node)) {
 					removed.add(declaration.name());
@@ -206,57 +131,13 @@ final class SourcePruner {
 				}
 			}
 			if (dead.isEmpty() && !removedImport) {
-				return;
+				continue;
 			}
 			boolean hasTypes = unit.types().stream().anyMatch(type -> !dead.contains(type));
-			String replacement = null;
-			if (hasTypes || unit.types().isEmpty()) {
-				Document document = new Document(sources.get(file));
-				try {
-					rewrite.rewriteAST(document, options).apply(document);
-				} catch (MalformedTreeException | BadLocationException e) {
-					throw new IllegalStateException("Cannot rewrite " + file, e);
-				}
-				replacement = document.get();
-			}
-			changes.put(file, new Change(sources.get(file), replacement));
-		});
-		validate(changes);
-		apply(changes);
+			changes.put(file, hasTypes || unit.types().isEmpty() ? sources.rewrite(file, rewrite) : null);
+		}
+		sources.apply(changes, false);
 		return new Result(removed.stream().sorted().toList(), changes.size());
-	}
-
-	private void parse(Collection<Path> sourceRoots, List<Path> files, BiConsumer<Path, CompilationUnit> consumer)
-			throws IOException {
-		if (files.isEmpty()) {
-			return;
-		}
-		ASTParser parser = ASTParser.newParser(AST.getJLSLatest());
-		parser.setResolveBindings(true);
-		parser.setBindingsRecovery(false);
-		parser.setStatementsRecovery(false);
-		parser.setCompilerOptions(options);
-		parser.setEnvironment(classpath.stream().map(Path::toString).toArray(String[]::new),
-				sourceRoots.stream().map(Path::toString).toArray(String[]::new),
-				sourceRoots.stream().map(_ -> encoding.name()).toArray(String[]::new), true);
-		List<String> errors = new ArrayList<>();
-		parser.createASTs(files.stream().map(Path::toString).toArray(String[]::new),
-				files.stream().map(_ -> encoding.name()).toArray(String[]::new), new String[0],
-				new FileASTRequestor() {
-			@Override
-			public void acceptAST(String sourceFilePath, CompilationUnit ast) {
-				for (IProblem problem : ast.getProblems()) {
-					if (problem.isError()) {
-						errors.add(sourceFilePath + ":" + problem.getSourceLineNumber() + ": "
-								+ problem.getMessage());
-					}
-				}
-				consumer.accept(Path.of(sourceFilePath), ast);
-			}
-		}, null);
-		if (!errors.isEmpty()) {
-			throw new IOException("Source analysis failed; no sources were modified:\n" + String.join("\n", errors));
-		}
 	}
 
 	private void indexDeclarations() throws IOException {
@@ -558,42 +439,6 @@ final class SourcePruner {
 			}
 		} else {
 			rewrite.remove(node, null);
-		}
-	}
-
-	private void validate(Map<Path, Change> changes) throws IOException {
-		if (changes.isEmpty()) {
-			return;
-		}
-		Path temporary = Files.createTempDirectory("plugin-code-pruner-");
-		try {
-			List<Path> stagedRoots = new ArrayList<>();
-			List<Path> stagedFiles = new ArrayList<>();
-			int i = 0;
-			for (Path root : roots) {
-				Path staged = Files.createDirectory(temporary.resolve(Integer.toString(i++)));
-				stagedRoots.add(staged);
-				for (Entry<Path, String> source : sources.entrySet()) {
-					if (!source.getKey().startsWith(root)) {
-						continue;
-					}
-					Change change = changes.get(source.getKey());
-					String text = change == null ? source.getValue() : change.replacement();
-					if (text != null) {
-						Path file = staged.resolve(root.relativize(source.getKey()));
-						Files.createDirectories(file.getParent());
-						Files.writeString(file, text, encoding);
-						stagedFiles.add(file);
-					}
-				}
-			}
-			parse(stagedRoots, stagedFiles, (_, _) -> {});
-		} finally {
-			try (Stream<Path> files = Files.walk(temporary)) {
-				for (Path file : files.sorted(Comparator.reverseOrder()).toList()) {
-					Files.delete(file);
-				}
-			}
 		}
 	}
 }
