@@ -119,10 +119,14 @@ public class PruneMojo extends AbstractMojo {
 			for (String declaration : plan.removedDeclarations()) {
 				getLog().info((dryRun ? "Would remove " : "Removing ") + declaration);
 			}
+			for (String imported : plan.removedImports()) {
+				getLog().info((dryRun ? "Would remove " : "Removing ") + imported);
+			}
 			if (!dryRun) {
 				plan.apply();
 			}
-			getLog().info((dryRun ? "Dry run: " : "Pruned: ") + plan.removedDeclarations().size() + " declarations in "
+			getLog().info((dryRun ? "Dry run: " : "Pruned: ") + plan.removedDeclarations().size() + " declarations and "
+					+ plan.removedImports().size() + " imports in "
 					+ plan.changes().size() + " files.");
 		} catch (IOException | IllegalArgumentException e) {
 			throw new MojoExecutionException("Cannot prune plugin sources: " + e.getMessage(), e);

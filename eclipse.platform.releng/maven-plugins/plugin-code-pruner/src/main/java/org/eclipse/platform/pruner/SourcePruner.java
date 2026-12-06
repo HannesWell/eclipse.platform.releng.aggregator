@@ -67,7 +67,8 @@ final class SourcePruner {
 	record Change(String original, String replacement) {
 	}
 
-	record Plan(Map<Path, Change> changes, List<String> removedDeclarations, Charset encoding) {
+	record Plan(Map<Path, Change> changes, List<String> removedDeclarations, List<String> removedImports,
+			Charset encoding) {
 		void apply() throws IOException {
 			// Check the entire plan before writing, not just each individual file.
 			for (Entry<Path, Change> entry : changes.entrySet()) {
@@ -157,7 +158,8 @@ final class SourcePruner {
 					+ "; configure clean.sourceLevel explicitly.");
 		}
 		JavaCore.setComplianceOptions(sourceLevel, options);
-		options.put(JavaCore.COMPILER_DOC_COMMENT_SUPPORT, JavaCore.DISABLED);
+		options.put(JavaCore.COMPILER_DOC_COMMENT_SUPPORT, JavaCore.ENABLED);
+		options.put(JavaCore.COMPILER_PB_UNUSED_IMPORT, JavaCore.WARNING);
 	}
 
 	Plan plan() throws IOException {
@@ -178,6 +180,7 @@ final class SourcePruner {
 		Set<Declaration> live = reachableDeclarations();
 		Map<Path, Change> changes = new LinkedHashMap<>();
 		List<String> removed = new ArrayList<>();
+		List<String> removedImports = new ArrayList<>();
 		units.forEach((file, unit) -> {
 			if (!isTarget(file)) {
 				return;
@@ -201,6 +204,7 @@ final class SourcePruner {
 				if (declaration != null && !live.contains(declaration)
 						&& !hasLiveOverload(imported.resolveBinding(), live)) {
 					rewrite.remove(imported, null);
+					removedImports.add(file + ": " + imported.toString().strip());
 					removedImport = true;
 				}
 			}
@@ -220,12 +224,18 @@ final class SourcePruner {
 			}
 			changes.put(file, new Change(sources.get(file), replacement));
 		});
-		validate(changes);
-		return new Plan(Collections.unmodifiableMap(changes), removed.stream().sorted().toList(), encoding);
+		cleanImportsAndValidate(changes, removedImports);
+		return new Plan(Collections.unmodifiableMap(changes), removed.stream().sorted().toList(),
+				removedImports.stream().sorted().toList(), encoding);
 	}
 
 	private void parse(Collection<Path> sourceRoots, List<Path> files, BiConsumer<Path, CompilationUnit> consumer)
 			throws IOException {
+		parse(sourceRoots, files, consumer, true);
+	}
+
+	private void parse(Collection<Path> sourceRoots, List<Path> files, BiConsumer<Path, CompilationUnit> consumer,
+			boolean failOnErrors) throws IOException {
 		if (files.isEmpty()) {
 			return;
 		}
@@ -252,7 +262,7 @@ final class SourcePruner {
 				consumer.accept(Path.of(sourceFilePath), ast);
 			}
 		}, null);
-		if (!errors.isEmpty()) {
+		if (failOnErrors && !errors.isEmpty()) {
 			throw new IOException("Source analysis failed; no sources were modified:\n" + String.join("\n", errors));
 		}
 	}
@@ -559,14 +569,12 @@ final class SourcePruner {
 		}
 	}
 
-	private void validate(Map<Path, Change> changes) throws IOException {
-		if (changes.isEmpty()) {
-			return;
-		}
+	private void cleanImportsAndValidate(Map<Path, Change> changes, List<String> removed) throws IOException {
 		Path temporary = Files.createTempDirectory("plugin-code-pruner-");
 		try {
 			List<Path> stagedRoots = new ArrayList<>();
 			List<Path> stagedFiles = new ArrayList<>();
+			Map<Path, Path> originals = new LinkedHashMap<>();
 			int i = 0;
 			for (Path root : roots) {
 				Path staged = Files.createDirectory(temporary.resolve(Integer.toString(i++)));
@@ -582,9 +590,57 @@ final class SourcePruner {
 						Files.createDirectories(file.getParent());
 						Files.writeString(file, text, encoding);
 						stagedFiles.add(file);
+						originals.put(file, source.getKey());
 					}
 				}
 			}
+			boolean[] changed = new boolean[1];
+			do {
+				changed[0] = false;
+				parse(stagedRoots, stagedFiles, (file, unit) -> {
+					Path original = originals.get(file);
+					if (!isTarget(original)) {
+						return;
+					}
+					Set<ImportDeclaration> unused = Collections.newSetFromMap(new IdentityHashMap<>());
+					for (IProblem problem : unit.getProblems()) {
+						if (problem.getID() != IProblem.UnusedImport && problem.getID() != IProblem.ImportNotFound) {
+							continue;
+						}
+						for (Object value : unit.imports()) {
+							ImportDeclaration declaration = (ImportDeclaration) value;
+							int start = declaration.getStartPosition();
+							if (problem.getSourceStart() >= start
+									&& problem.getSourceEnd() < start + declaration.getLength()
+									&& (problem.getID() != IProblem.ImportNotFound
+											|| wasResolvedImport(original, declaration))) {
+								unused.add(declaration);
+							}
+						}
+					}
+					if (unused.isEmpty()) {
+						return;
+					}
+					ASTRewrite rewrite = ASTRewrite.create(unit.getAST());
+					for (Object value : unit.imports()) {
+						ImportDeclaration declaration = (ImportDeclaration) value;
+						if (unused.contains(declaration)) {
+							rewrite.remove(declaration, null);
+							removed.add(original + ": " + declaration.toString().strip());
+						}
+					}
+					Change previous = changes.get(original);
+					Document document = new Document(previous == null ? sources.get(original) : previous.replacement());
+					try {
+						rewrite.rewriteAST(document, options).apply(document);
+						Files.writeString(file, document.get(), encoding);
+					} catch (MalformedTreeException | BadLocationException | IOException e) {
+						throw new IllegalStateException("Cannot clean imports in " + original, e);
+					}
+					changes.put(original, new Change(sources.get(original), document.get()));
+					changed[0] = true;
+				}, false);
+			} while (changed[0]);
 			parse(stagedRoots, stagedFiles, (_, _) -> {});
 		} finally {
 			try (Stream<Path> files = Files.walk(temporary)) {
@@ -593,5 +649,17 @@ final class SourcePruner {
 				}
 			}
 		}
+	}
+
+	private boolean wasResolvedImport(Path file, ImportDeclaration candidate) {
+		for (Object value : units.get(file).imports()) {
+			ImportDeclaration original = (ImportDeclaration) value;
+			if (original.isStatic() == candidate.isStatic() && original.isOnDemand() == candidate.isOnDemand()
+					&& original.getName().getFullyQualifiedName().equals(candidate.getName().getFullyQualifiedName())) {
+				IBinding binding = original.resolveBinding();
+				return binding != null && !binding.isRecovered();
+			}
+		}
+		return false;
 	}
 }
