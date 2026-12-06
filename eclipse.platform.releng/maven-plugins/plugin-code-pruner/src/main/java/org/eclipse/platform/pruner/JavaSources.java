@@ -109,15 +109,11 @@ final class JavaSources {
 	}
 
 	void apply(Map<Path, String> replacements) throws IOException {
-		// Write replacements before deleting the source classes they replace.
-		for (var entry : replacements.entrySet()) {
-			if (entry.getValue() != null) {
-				Files.writeString(entry.getKey(), entry.getValue(), environment.encoding());
-			}
-		}
 		for (var entry : replacements.entrySet()) {
 			if (entry.getValue() == null) {
 				Files.delete(entry.getKey());
+			} else {
+				Files.writeString(entry.getKey(), entry.getValue(), environment.encoding());
 			}
 		}
 	}

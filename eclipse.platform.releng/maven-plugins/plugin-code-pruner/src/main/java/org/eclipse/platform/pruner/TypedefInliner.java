@@ -34,7 +34,6 @@ final class TypedefInliner {
 	record Result(List<String> renames, Set<Path> changedFiles) {}
 
 	private record TypeSource(Path file, TypeDeclaration declaration) {}
-	private record Alias(TypeSource subclass, TypeSource superclass) {}
 
 	private final JavaSources javaSources;
 	private final Set<String> requested;
@@ -58,7 +57,8 @@ final class TypedefInliner {
 				}
 			}
 		}
-		List<Alias> aliases = new ArrayList<>();
+		Map<Path, String> changes = new LinkedHashMap<>();
+		List<String> renames = new ArrayList<>();
 		Set<Path> participating = new HashSet<>();
 		for (String name : requested) {
 			TypeSource subclass = types.get(name);
@@ -74,46 +74,39 @@ final class TypedefInliner {
 			if (!participating.add(subclass.file()) || !participating.add(superclass.file())) {
 				throw new IOException("Typedefs cannot share or overlap source classes: " + name);
 			}
-			aliases.add(new Alias(subclass, superclass));
-		}
-
-		Map<Path, String> changes = new LinkedHashMap<>();
-		List<String> renames = new ArrayList<>();
-		for (Alias alias : aliases) {
-			Path parent = alias.superclass().file();
-			Path child = alias.subclass().file();
+			Path parent = superclass.file();
+			Path child = subclass.file();
 			CompilationUnit unit = units.get(parent);
 			ASTRewrite rewrite = ASTRewrite.create(unit.getAST());
-			TypeDeclaration base = alias.superclass().declaration();
-			String name = alias.subclass().declaration().getName().getIdentifier();
-			rewrite.replace(base.getName(), unit.getAST().newSimpleName(name), null);
+			TypeDeclaration base = superclass.declaration();
+			String simpleName = subclass.declaration().getName().getIdentifier();
+			rewrite.replace(base.getName(), unit.getAST().newSimpleName(simpleName), null);
 			for (MethodDeclaration method : base.getMethods()) {
 				if (method.isConstructor()) {
-					rewrite.replace(method.getName(), unit.getAST().newSimpleName(name), null);
+					rewrite.replace(method.getName(), unit.getAST().newSimpleName(simpleName), null);
 				}
 			}
-			Javadoc doc = alias.subclass().declaration().getJavadoc();
+			Javadoc doc = subclass.declaration().getJavadoc();
 			String text = doc == null ? null : javaSources.sources.get(child)
 					.substring(doc.getStartPosition(), doc.getStartPosition() + doc.getLength());
 			rewrite.set(base, TypeDeclaration.JAVADOC_PROPERTY,
 					text == null ? null : rewrite.createStringPlaceholder(text, ASTNode.JAVADOC), null);
 			if (doc != null) {
-				copyDocumentationImports(alias, unit, rewrite);
+				copyDocumentationImports(subclass, unit, rewrite);
 			}
 			changes.put(child, javaSources.rewrite(parent, rewrite));
 			changes.put(parent, null);
-			renames.add(alias.superclass().declaration().resolveBinding().getQualifiedName()
-					+ " -> " + alias.subclass().declaration().resolveBinding().getQualifiedName());
+			renames.add(baseBinding.getQualifiedName() + " -> " + name);
 		}
 		javaSources.apply(changes);
 		return new Result(List.copyOf(renames), Set.copyOf(changes.keySet()));
 	}
 
-	private void copyDocumentationImports(Alias alias, CompilationUnit destination, ASTRewrite rewrite) {
+	private void copyDocumentationImports(TypeSource subclass, CompilationUnit destination, ASTRewrite rewrite) {
 		Set<String> names = new HashSet<>();
 		Set<String> packages = new HashSet<>();
 		Set<String> owners = new HashSet<>();
-		alias.subclass().declaration().getJavadoc().accept(new ASTVisitor(true) {
+		subclass.declaration().getJavadoc().accept(new ASTVisitor(true) {
 			@Override
 			public boolean visit(SimpleName name) {
 				names.add(name.getIdentifier());
@@ -136,7 +129,7 @@ final class TypedefInliner {
 			existing.add(item.toString());
 		}
 		var imports = rewrite.getListRewrite(destination, CompilationUnit.IMPORTS_PROPERTY);
-		for (Object item : units.get(alias.subclass().file()).imports()) {
+		for (Object item : units.get(subclass.file()).imports()) {
 			ImportDeclaration declaration = (ImportDeclaration) item;
 			String name = declaration.getName().getFullyQualifiedName();
 			boolean used = declaration.isOnDemand()
@@ -182,22 +175,6 @@ final class TypedefInliner {
 				|| childConstructors.getFirst().getModifiers() != parentConstructors.getFirst().getModifiers()
 				|| parentConstructors.getFirst().getExceptionTypes().length != 0) {
 			throw new IOException("Typedef and superclass must have matching no-argument constructors: " + name);
-		}
-		if (sub.getJavadoc() != null) {
-			boolean[] refersToParent = new boolean[1];
-			sub.getJavadoc().accept(new ASTVisitor(true) {
-				@Override
-				public boolean visit(SimpleName node) {
-					if (node.resolveBinding() instanceof ITypeBinding type
-							&& type.getTypeDeclaration().isEqualTo(base.resolveBinding().getTypeDeclaration())) {
-						refersToParent[0] = true;
-					}
-					return true;
-				}
-			});
-			if (refersToParent[0]) {
-				throw new IOException("Typedef documentation refers to its superclass: " + name);
-			}
 		}
 	}
 }
