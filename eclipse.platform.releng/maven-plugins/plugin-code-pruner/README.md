@@ -86,29 +86,19 @@ automatically considered. Supply `keepTypes` for those entry points and review
 the dry run before modifying sources. This tool cannot prove the absence of
 dynamic use or preserve binary compatibility for other bundles automatically.
 
-The selected folder must be within a declared Tycho source root, either as a
-project-relative location or as an absolute physical path, including an external
-linked source folder. Eclipse linked resources in `.project` are resolved for both source
-roots and the selected folder, including nested folder links and linked Java
-files. Use either the link's project-relative name, such as `vendor` or
-`vendor/lib`, or its absolute physical path in `sourceFolder`.
-Absolute `<location>`, file `<locationURI>`, `PROJECT_LOC`,
-`PARENT-n-PROJECT_LOC` and custom variables are resolved by Tycho's Eclipse
-project model. Missing or unresolved locations fail before any edits.
+The selected folder must be within a Tycho source root from `build.properties`.
+Both source roots and `sourceFolder` can refer to directories outside the project;
+for example, declare `../shared` in `source..` and configure `../shared` as the
+target. Absolute target paths are also supported. Eclipse `.project` linked
+resources are not resolved; configure their physical paths instead.
 
-**Linked sources are modified at their physical locations**, which may be shared
-with other projects. The log lists selected physical locations, including during
-a dry run. Review these paths before disabling dry-run mode. Links outside
-declared source roots are not analyzed. Projects without `.project` retain normal
-filesystem behavior.
+**External sources may be shared with other projects and are modified in place.**
+The log shows the physical target path, including during a dry run. Review it
+before disabling dry-run mode.
 
-Filesystem symlinks and source exclusions remain unsupported. Duplicate or
-overlapping resolved locations are consolidated; nested linked folders shadowing
-existing physical directories are rejected. DTDs in `.project` are rejected.
+Filesystem symlinks, overlapping source roots and source exclusions are unsupported.
 The entire plugin must parse without compilation errors using the resolved
-classpath. For binding resolution, all source files are staged under their
-declared package paths; files with the same package and filename are rejected.
-Proposed sources are staged and parsed again before any original is changed,
+classpath. Proposed sources are staged and parsed again before any original is changed,
 including during a dry run. Run the consumer's Tycho build and runtime tests
 afterward.
 

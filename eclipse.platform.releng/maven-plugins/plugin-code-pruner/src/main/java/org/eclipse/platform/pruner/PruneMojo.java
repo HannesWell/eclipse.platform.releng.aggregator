@@ -7,6 +7,7 @@ package org.eclipse.platform.pruner;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.Charset;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -97,17 +98,22 @@ public class PruneMojo extends AbstractMojo {
 			Charset charset = encoding == null || encoding.isBlank() ? java.nio.charset.StandardCharsets.UTF_8
 					: Charset.forName(encoding);
 			Path base = project.getBasedir().toPath().toRealPath();
-			ProjectSources sourcePaths = ProjectSources.resolve(base, roots, sourceFolder.toPath());
-			for (Path target : sourcePaths.targets()) {
-				getLog().info("Selected source location: " + target);
+			Path target = sourceFolder.toPath();
+			if (!target.isAbsolute()) {
+				target = base.resolve(target);
 			}
+			if (Files.isSymbolicLink(target) || !Files.isDirectory(target)) {
+				throw new MojoFailureException("sourceFolder must be an existing non-symlink directory: " + target);
+			}
+			target = target.toRealPath();
+			getLog().info("Selected source location: " + target);
 			getLog().warn("Only Java references are considered. Manifest, extension, service and reflection "
 					+ "entry points must be listed in keepTypes.");
 			if (!preserveFieldInitializers) {
 				getLog().warn("Unused fields and their initializer calls will be removed, even if they have side "
 						+ "effects. Set clean.preserveFieldInitializers=true to retain potentially effectful initializers.");
 			}
-			SourcePruner pruner = new SourcePruner(sourcePaths.roots(), sourcePaths.targets(), classpath, charset,
+			SourcePruner pruner = new SourcePruner(roots, target, classpath, charset,
 					level, keepTypes, preserveFieldInitializers);
 			SourcePruner.Plan plan = pruner.plan();
 			for (String declaration : plan.removedDeclarations()) {

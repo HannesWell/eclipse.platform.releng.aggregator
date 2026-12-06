@@ -32,7 +32,7 @@ class SourcePrunerTest {
 
 	private SourcePruner.Plan plan(boolean preserveFieldInitializers, String... kept) throws IOException {
 		return new SourcePruner(List.of(directory.resolve("src"), directory.resolve("vendor")),
-				List.of(directory.resolve("vendor")), List.of(), StandardCharsets.UTF_8, "21", List.of(kept),
+				directory.resolve("vendor"), List.of(), StandardCharsets.UTF_8, "21", List.of(kept),
 				preserveFieldInitializers).plan();
 	}
 
@@ -333,17 +333,6 @@ class SourcePrunerTest {
 	}
 
 	@Test
-	void rejectsDuplicatePackageAndFileNamesBeforeModifyingSources() throws Exception {
-		source("src/app/Main.java", "package app; class Main {}");
-		Path first = source("src/lib/Duplicate.java", "package lib; class First {}");
-		Path second = source("vendor/lib/Duplicate.java", "package lib; class Second {}");
-		IOException error = assertThrows(IOException.class, this::plan);
-		assertTrue(error.getMessage().contains("same package and filename"));
-		assertTrue(Files.exists(first));
-		assertTrue(Files.exists(second));
-	}
-
-	@Test
 	void refusesConcurrentSourceChangesBeforeApplyingAnyEdits() throws Exception {
 		source("src/app/Main.java", "package app; public class Main {}");
 		Path first = source("vendor/lib/First.java", "package lib; class First {}");
@@ -356,11 +345,34 @@ class SourcePrunerTest {
 	}
 
 	@Test
+	void prunesExternalSourceSubfolderWithoutModifyingOtherSources() throws Exception {
+		Path caller = source("plugin/src/app/Main.java", """
+				package app;
+				import lib.Used;
+				public class Main { public int run() { return Used.value(); } }
+				""");
+		Path used = source("shared/lib/Used.java", """
+				package lib;
+				public class Used { public static int value() { return 42; } private int unused; }
+				""");
+		Path dead = source("shared/lib/Dead.java", "package lib; class Dead {}");
+		Path other = source("shared/other/Other.java", "package other; class Other {}");
+		String original = Files.readString(caller);
+		var plan = new SourcePruner(List.of(directory.resolve("plugin/src"), directory.resolve("shared")),
+				directory.resolve("shared/lib"), List.of(), StandardCharsets.UTF_8, "21", List.of(), false).plan();
+		plan.apply();
+		assertFalse(Files.exists(dead));
+		assertFalse(Files.readString(used).contains("unused"));
+		assertTrue(Files.exists(other));
+		assertEquals(original, Files.readString(caller));
+	}
+
+	@Test
 	void rejectsFoldersOutsideSourceRootsAndSymlinks() throws Exception {
 		source("src/app/Main.java", "package app; public class Main {}");
 		source("vendor/lib/Dead.java", "package lib; class Dead {}");
 		Path outside = Files.createDirectory(directory.resolve("not-source"));
-		assertThrows(IOException.class, () -> new SourcePruner(List.of(directory.resolve("src")), List.of(outside), List.of(),
+		assertThrows(IOException.class, () -> new SourcePruner(List.of(directory.resolve("src")), outside, List.of(),
 				StandardCharsets.UTF_8, "21", List.of(), false));
 		Files.createSymbolicLink(directory.resolve("vendor/link"), directory.resolve("src"));
 		assertThrows(IOException.class, this::plan);
