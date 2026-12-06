@@ -136,7 +136,7 @@ final class SourcePruner {
 			boolean hasTypes = unit.types().stream().anyMatch(type -> !dead.contains(type));
 			changes.put(file, hasTypes || unit.types().isEmpty() ? sources.rewrite(file, rewrite) : null);
 		}
-		sources.apply(changes, false);
+		sources.apply(changes);
 		return new Result(removed.stream().sorted().toList(), changes.size());
 	}
 

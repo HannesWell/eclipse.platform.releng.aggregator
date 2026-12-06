@@ -8,7 +8,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -69,23 +68,19 @@ final class JavaSources {
 	}
 
 	Map<Path, CompilationUnit> parse() throws IOException {
-		return parse(roots, List.copyOf(sources.keySet()));
-	}
-
-	private Map<Path, CompilationUnit> parse(List<Path> sourceRoots, List<Path> files) throws IOException {
 		Map<Path, CompilationUnit> units = new LinkedHashMap<>();
-		if (files.isEmpty()) {
+		if (sources.isEmpty()) {
 			return units;
 		}
 		ASTParser parser = ASTParser.newParser(AST.getJLSLatest());
 		parser.setResolveBindings(true);
 		parser.setCompilerOptions(options);
 		parser.setEnvironment(environment.classpath().stream().map(Path::toString).toArray(String[]::new),
-				sourceRoots.stream().map(Path::toString).toArray(String[]::new),
-				sourceRoots.stream().map(_ -> environment.encoding().name()).toArray(String[]::new), true);
+				roots.stream().map(Path::toString).toArray(String[]::new),
+				roots.stream().map(_ -> environment.encoding().name()).toArray(String[]::new), true);
 		List<String> errors = new ArrayList<>();
-		parser.createASTs(files.stream().map(Path::toString).toArray(String[]::new),
-				files.stream().map(_ -> environment.encoding().name()).toArray(String[]::new), new String[0],
+		parser.createASTs(sources.keySet().stream().map(Path::toString).toArray(String[]::new),
+				sources.keySet().stream().map(_ -> environment.encoding().name()).toArray(String[]::new), new String[0],
 				new FileASTRequestor() {
 					@Override
 					public void acceptAST(String sourceFilePath, CompilationUnit unit) {
@@ -113,16 +108,7 @@ final class JavaSources {
 		return document.get();
 	}
 
-	void apply(Map<Path, String> replacements, boolean validateChangedOnly) throws IOException {
-		if (replacements.isEmpty()) {
-			return;
-		}
-		validate(replacements, validateChangedOnly);
-		for (Path file : replacements.keySet()) {
-			if (!Files.readString(file, environment.encoding()).equals(sources.get(file))) {
-				throw new IOException("Source changed since analysis: " + file);
-			}
-		}
+	void apply(Map<Path, String> replacements) throws IOException {
 		// Write replacements before deleting the source classes they replace.
 		for (var entry : replacements.entrySet()) {
 			if (entry.getValue() != null) {
@@ -132,39 +118,6 @@ final class JavaSources {
 		for (var entry : replacements.entrySet()) {
 			if (entry.getValue() == null) {
 				Files.delete(entry.getKey());
-			}
-		}
-	}
-
-	private void validate(Map<Path, String> replacements, boolean changedOnly) throws IOException {
-		Path temporary = Files.createTempDirectory("code-cleaner-");
-		try {
-			List<Path> stagedRoots = new ArrayList<>();
-			List<Path> stagedFiles = new ArrayList<>();
-			for (Path root : roots) {
-				Path staged = Files.createDirectory(temporary.resolve(Integer.toString(stagedRoots.size())));
-				stagedRoots.add(staged);
-				for (var source : sources.entrySet()) {
-					if (!source.getKey().startsWith(root)) {
-						continue;
-					}
-					String text = replacements.getOrDefault(source.getKey(), source.getValue());
-					if (text != null) {
-						Path file = staged.resolve(root.relativize(source.getKey()));
-						Files.createDirectories(file.getParent());
-						Files.writeString(file, text, environment.encoding());
-						if (!changedOnly || replacements.containsKey(source.getKey())) {
-							stagedFiles.add(file);
-						}
-					}
-				}
-			}
-			parse(stagedRoots, stagedFiles);
-		} finally {
-			try (Stream<Path> files = Files.walk(temporary)) {
-				for (Path file : files.sorted(Comparator.reverseOrder()).toList()) {
-					Files.delete(file);
-				}
 			}
 		}
 	}

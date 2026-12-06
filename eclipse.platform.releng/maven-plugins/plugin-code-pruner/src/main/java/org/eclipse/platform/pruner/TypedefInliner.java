@@ -105,7 +105,7 @@ final class TypedefInliner {
 			renames.add(alias.superclass().declaration().resolveBinding().getQualifiedName()
 					+ " -> " + alias.subclass().declaration().resolveBinding().getQualifiedName());
 		}
-		javaSources.apply(changes, true);
+		javaSources.apply(changes);
 		return new Result(List.copyOf(renames), Set.copyOf(changes.keySet()));
 	}
 
