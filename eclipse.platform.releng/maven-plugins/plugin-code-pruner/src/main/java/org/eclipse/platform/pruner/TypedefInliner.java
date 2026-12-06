@@ -5,7 +5,6 @@
 package org.eclipse.platform.pruner;
 
 import java.io.IOException;
-import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -44,24 +43,24 @@ import org.eclipse.jface.text.Document;
 import org.eclipse.text.edits.MalformedTreeException;
 
 final class TypedefInliner {
-	record Change(String original, String replacement) {}
+	private record Change(String original, String replacement) {}
 
-	record Plan(Map<Path, Change> changes, List<String> renames, Charset encoding) {
-		void apply() throws IOException {
-			for (var entry : changes.entrySet()) {
-				if (!Files.readString(entry.getKey(), encoding).equals(entry.getValue().original())) {
-					throw new IOException("Source changed since analysis: " + entry.getKey());
-				}
+	record Result(List<String> renames, Set<Path> changedFiles) {}
+
+	private void apply(Map<Path, Change> changes) throws IOException {
+		for (var entry : changes.entrySet()) {
+			if (!Files.readString(entry.getKey(), environment.encoding()).equals(entry.getValue().original())) {
+				throw new IOException("Source changed since analysis: " + entry.getKey());
 			}
-			for (var entry : changes.entrySet()) {
-				if (entry.getValue().replacement() != null) {
-					Files.writeString(entry.getKey(), entry.getValue().replacement(), encoding);
-				}
+		}
+		for (var entry : changes.entrySet()) {
+			if (entry.getValue().replacement() != null) {
+				Files.writeString(entry.getKey(), entry.getValue().replacement(), environment.encoding());
 			}
-			for (var entry : changes.entrySet()) {
-				if (entry.getValue().replacement() == null) {
-					Files.delete(entry.getKey());
-				}
+		}
+		for (var entry : changes.entrySet()) {
+			if (entry.getValue().replacement() == null) {
+				Files.delete(entry.getKey());
 			}
 		}
 	}
@@ -89,7 +88,7 @@ final class TypedefInliner {
 		options.put(JavaCore.COMPILER_DOC_COMMENT_SUPPORT, JavaCore.ENABLED);
 	}
 
-	Plan plan() throws IOException {
+	Result inline() throws IOException {
 		readSources();
 		parse(roots, sources.keySet().stream().toList(), units::put);
 		Map<String, TypeSource> types = new LinkedHashMap<>();
@@ -153,7 +152,8 @@ final class TypedefInliner {
 					+ " -> " + alias.subclass().declaration().resolveBinding().getQualifiedName());
 		}
 		validate(changes);
-		return new Plan(Map.copyOf(changes), List.copyOf(renames), environment.encoding());
+		apply(changes);
+		return new Result(List.copyOf(renames), Set.copyOf(changes.keySet()));
 	}
 
 	private void copyDocumentationImports(Alias alias, CompilationUnit destination, ASTRewrite rewrite) {

@@ -64,23 +64,24 @@ import org.eclipse.jface.text.Document;
 import org.eclipse.text.edits.MalformedTreeException;
 
 final class SourcePruner {
-	record Change(String original, String replacement) {
+	private record Change(String original, String replacement) {
 	}
 
-	record Plan(Map<Path, Change> changes, List<String> removedDeclarations, Charset encoding) {
-		void apply() throws IOException {
-			// Check the entire plan before writing, not just each individual file.
-			for (Entry<Path, Change> entry : changes.entrySet()) {
-				if (!Files.readString(entry.getKey(), encoding).equals(entry.getValue().original())) {
-					throw new IOException("Source changed since analysis: " + entry.getKey());
-				}
+	record Result(List<String> removedDeclarations, int changedFiles) {
+	}
+
+	private void apply(Map<Path, Change> changes) throws IOException {
+		// Check all files before writing, not just each individual file.
+		for (Entry<Path, Change> entry : changes.entrySet()) {
+			if (!Files.readString(entry.getKey(), encoding).equals(entry.getValue().original())) {
+				throw new IOException("Source changed since analysis: " + entry.getKey());
 			}
-			for (Entry<Path, Change> entry : changes.entrySet()) {
-				if (entry.getValue().replacement() == null) {
-					Files.delete(entry.getKey());
-				} else {
-					Files.writeString(entry.getKey(), entry.getValue().replacement(), encoding);
-				}
+		}
+		for (Entry<Path, Change> entry : changes.entrySet()) {
+			if (entry.getValue().replacement() == null) {
+				Files.delete(entry.getKey());
+			} else {
+				Files.writeString(entry.getKey(), entry.getValue().replacement(), encoding);
 			}
 		}
 	}
@@ -160,7 +161,7 @@ final class SourcePruner {
 		options.put(JavaCore.COMPILER_DOC_COMMENT_SUPPORT, JavaCore.DISABLED);
 	}
 
-	Plan plan() throws IOException {
+	Result prune() throws IOException {
 		for (Path root : roots) {
 			try (Stream<Path> files = Files.walk(root)) {
 				for (Path file : files.sorted().toList()) {
@@ -221,7 +222,8 @@ final class SourcePruner {
 			changes.put(file, new Change(sources.get(file), replacement));
 		});
 		validate(changes);
-		return new Plan(Collections.unmodifiableMap(changes), removed.stream().sorted().toList(), encoding);
+		apply(changes);
+		return new Result(removed.stream().sorted().toList(), changes.size());
 	}
 
 	private void parse(Collection<Path> sourceRoots, List<Path> files, BiConsumer<Path, CompilationUnit> consumer)

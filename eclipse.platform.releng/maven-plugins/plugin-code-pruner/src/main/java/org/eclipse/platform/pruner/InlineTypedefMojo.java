@@ -33,10 +33,6 @@ public class InlineTypedefMojo extends AbstractMojo {
 	@Parameter(property = "clean.types", required = true)
 	private List<String> types = new ArrayList<>();
 
-	/** Report proposed changes without modifying source files. */
-	@Parameter(property = "clean.dryRun", defaultValue = "true")
-	private boolean dryRun;
-
 	/** Java language level; defaults to Tycho's javacSource or the running JDK. */
 	@Parameter(property = "clean.sourceLevel")
 	private String sourceLevel;
@@ -52,20 +48,17 @@ public class InlineTypedefMojo extends AbstractMojo {
 		}
 		try {
 			ProjectEnvironment environment = ProjectEnvironment.create(project, tychoProject, sourceLevel, encoding);
-			TypedefInliner.Plan plan = new TypedefInliner(environment, types).plan();
 			getLog().warn("Inlining changes superclass names and removes typedef subclasses. References to the "
 					+ "superclasses are not updated, including references in this bundle.");
-			for (String change : plan.renames()) {
-				getLog().info((dryRun ? "Would inline " : "Inlining ") + change);
+			TypedefInliner.Result result = new TypedefInliner(environment, types).inline();
+			for (String change : result.renames()) {
+				getLog().info("Inlined " + change);
 			}
-			for (var file : plan.changes().keySet()) {
-				getLog().info((dryRun ? "Would update " : "Updating ") + file);
+			for (var file : result.changedFiles()) {
+				getLog().info("Updated " + file);
 			}
-			if (!dryRun) {
-				plan.apply();
-			}
-			getLog().info((dryRun ? "Dry run: " : "Inlined: ") + plan.renames().size()
-					+ " typedefs in " + plan.changes().size() + " files.");
+			getLog().info("Inlined: " + result.renames().size()
+					+ " typedefs in " + result.changedFiles().size() + " files.");
 		} catch (IOException | IllegalArgumentException e) {
 			throw new MojoExecutionException("Cannot inline typedefs: " + e.getMessage(), e);
 		}

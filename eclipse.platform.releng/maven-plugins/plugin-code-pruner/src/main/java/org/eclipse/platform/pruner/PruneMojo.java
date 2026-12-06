@@ -37,10 +37,6 @@ public class PruneMojo extends AbstractMojo {
 	@Parameter(property = "clean.sourceFolder", required = true)
 	private File sourceFolder;
 
-	/** Report proposed changes without modifying source files. */
-	@Parameter(property = "clean.dryRun", defaultValue = "true")
-	private boolean dryRun;
-
 	/**
 	 * Retain unused fields whose initializers may have side effects or throw
 	 * exceptions.
@@ -82,15 +78,12 @@ public class PruneMojo extends AbstractMojo {
 			}
 			SourcePruner pruner = new SourcePruner(environment.roots(), target, environment.classpath(),
 					environment.encoding(), environment.sourceLevel(), keepTypes, preserveFieldInitializers);
-			SourcePruner.Plan plan = pruner.plan();
-			for (String declaration : plan.removedDeclarations()) {
-				getLog().info((dryRun ? "Would remove " : "Removing ") + declaration);
+			SourcePruner.Result result = pruner.prune();
+			for (String declaration : result.removedDeclarations()) {
+				getLog().info("Removed " + declaration);
 			}
-			if (!dryRun) {
-				plan.apply();
-			}
-			getLog().info((dryRun ? "Dry run: " : "Pruned: ") + plan.removedDeclarations().size() + " declarations in "
-					+ plan.changes().size() + " files.");
+			getLog().info("Pruned: " + result.removedDeclarations().size() + " declarations in "
+					+ result.changedFiles() + " files.");
 		} catch (IOException | IllegalArgumentException e) {
 			throw new MojoExecutionException("Cannot prune plugin sources: " + e.getMessage(), e);
 		}
