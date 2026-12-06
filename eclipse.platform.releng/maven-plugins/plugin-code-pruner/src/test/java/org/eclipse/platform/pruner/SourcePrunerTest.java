@@ -27,8 +27,13 @@ class SourcePrunerTest {
     }
 
     private SourcePruner.Plan plan(String... kept) throws IOException {
+        return plan(false, kept);
+    }
+
+    private SourcePruner.Plan plan(boolean preserveFieldInitializers, String... kept) throws IOException {
         return new SourcePruner(List.of(directory.resolve("src"), directory.resolve("vendor")),
-                directory.resolve("vendor"), List.of(), StandardCharsets.UTF_8, "21", List.of(kept)).plan();
+                directory.resolve("vendor"), List.of(), StandardCharsets.UTF_8, "21", List.of(kept),
+                preserveFieldInitializers).plan();
     }
 
     @Test
@@ -78,6 +83,88 @@ class SourcePrunerTest {
     }
 
     @Test
+    void removesConstantArrayFieldsUsedOnlyByRemovedMethods() throws Exception {
+        source("src/app/Main.java", """
+                package app;
+                import lib.Generated;
+                public class Main { public int run() { return Generated.used(); } }
+                """);
+        Path generated = source("vendor/lib/Generated.java", """
+                package lib;
+                public class Generated {
+                    private static long[] cFileName$DIMS = { 260 };
+                    private static long[] explicit = new long[] { 260 };
+                    private static long[][] nested = { { 1, 2 }, null, {} };
+                    private static long unusedNumber;
+                    private static long[] retained = { 42 };
+                    private static long[] effectful = { sideEffect() };
+                    private static long[] explicitEffectful = new long[] { sideEffect() };
+                    public static long[] cFileName$dimensions() { return cFileName$DIMS; }
+                    public static Object[] unused() { return new Object[] { explicit, nested, unusedNumber }; }
+                    public static int used() { return (int) retained[0]; }
+                    private static long sideEffect() { System.out.println("effect"); return 1; }
+                }
+                """);
+        SourcePruner.Plan plan = plan(true);
+        assertTrue(plan.removedDeclarations().contains("lib.Generated#cFileName$DIMS"));
+        assertTrue(plan.removedDeclarations().contains("lib.Generated#cFileName$dimensions()"));
+        plan.apply();
+        String result = Files.readString(generated);
+        assertFalse(result.contains("cFileName$DIMS"));
+        assertFalse(result.contains("cFileName$dimensions"));
+        assertFalse(result.contains("long[] explicit ="));
+        assertFalse(result.contains("long[][] nested"));
+        assertFalse(result.contains("unusedNumber"));
+        assertTrue(result.contains("long[] retained"));
+        assertTrue(result.contains("long[] effectful"));
+        assertTrue(result.contains("long[] explicitEffectful"));
+        assertTrue(result.contains("long sideEffect()"));
+        assertTrue(plan(true).changes().isEmpty());
+    }
+
+    @Test
+    void removesUnusedHandleFieldsAndInitializerDependenciesByDefault() throws Exception {
+        source("src/app/Main.java", """
+                package app;
+                import lib.Generated;
+                public class Main { public int run() { return Generated.used(); } }
+                """);
+        Path generated = source("vendor/lib/Generated.java", """
+                package lib;
+                import java.lang.invoke.MethodHandles;
+                import java.lang.invoke.VarHandle;
+                public class Generated {
+                    private static final Class<?> arrayType = long[].class;
+                    private static final VarHandle cAlternateFileName$ELEM_HANDLE =
+                            MethodHandles.arrayElementVarHandle(arrayType);
+                    private static final Object unusedObject = create();
+                    private static final int retained = initialize();
+                    public static Object unused() { return cAlternateFileName$ELEM_HANDLE; }
+                    public static int used() { return retained; }
+                    private static Object create() { System.out.println("removed effect"); return new Object(); }
+                    private static int initialize() { System.out.println("retained effect"); return 42; }
+                }
+                """);
+        SourcePruner.Plan safePlan = plan(true);
+        assertFalse(safePlan.removedDeclarations().contains("lib.Generated#cAlternateFileName$ELEM_HANDLE"));
+        assertFalse(safePlan.removedDeclarations().contains("lib.Generated#arrayType"));
+        assertFalse(safePlan.removedDeclarations().contains("lib.Generated#unusedObject"));
+        assertFalse(safePlan.removedDeclarations().contains("lib.Generated#create()"));
+        SourcePruner.Plan plan = plan();
+        assertTrue(plan.removedDeclarations().contains("lib.Generated#cAlternateFileName$ELEM_HANDLE"));
+        assertTrue(plan.removedDeclarations().contains("lib.Generated#arrayType"));
+        plan.apply();
+        String result = Files.readString(generated);
+        assertFalse(result.contains("cAlternateFileName$ELEM_HANDLE"));
+        assertFalse(result.contains("arrayType"));
+        assertFalse(result.contains("unusedObject"));
+        assertFalse(result.contains("create()"));
+        assertTrue(result.contains("retained = initialize()"));
+        assertTrue(result.contains("int initialize()"));
+        assertTrue(plan().changes().isEmpty());
+    }
+
+    @Test
     void retainsConstructorsInitializersAndVirtualDispatchContracts() throws Exception {
         source("src/app/Main.java", """
                 package app;
@@ -105,7 +192,7 @@ class SourcePrunerTest {
                     private void dead() {}
                 }
                 """);
-        plan().apply();
+        plan(true).apply();
         String result = Files.readString(child);
         assertTrue(result.contains("initialized"));
         assertTrue(result.contains("staticValue"));
@@ -263,7 +350,7 @@ class SourcePrunerTest {
         source("vendor/lib/Dead.java", "package lib; class Dead {}");
         Path outside = Files.createDirectory(directory.resolve("not-source"));
         assertThrows(IOException.class, () -> new SourcePruner(List.of(directory.resolve("src")),
-                outside, List.of(), StandardCharsets.UTF_8, "21", List.of()));
+                outside, List.of(), StandardCharsets.UTF_8, "21", List.of(), false));
         Files.createSymbolicLink(directory.resolve("vendor/link"), directory.resolve("src"));
         assertThrows(IOException.class, this::plan);
     }

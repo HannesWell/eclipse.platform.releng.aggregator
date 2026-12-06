@@ -36,11 +36,14 @@ import org.eclipse.jdt.core.dom.ASTParser;
 import org.eclipse.jdt.core.dom.ASTVisitor;
 import org.eclipse.jdt.core.dom.AbstractTypeDeclaration;
 import org.eclipse.jdt.core.dom.AnnotationTypeMemberDeclaration;
+import org.eclipse.jdt.core.dom.ArrayCreation;
+import org.eclipse.jdt.core.dom.ArrayInitializer;
 import org.eclipse.jdt.core.dom.ClassInstanceCreation;
 import org.eclipse.jdt.core.dom.CompilationUnit;
 import org.eclipse.jdt.core.dom.ConstructorInvocation;
 import org.eclipse.jdt.core.dom.CreationReference;
 import org.eclipse.jdt.core.dom.EnumConstantDeclaration;
+import org.eclipse.jdt.core.dom.Expression;
 import org.eclipse.jdt.core.dom.FieldDeclaration;
 import org.eclipse.jdt.core.dom.FileASTRequestor;
 import org.eclipse.jdt.core.dom.IBinding;
@@ -115,13 +118,14 @@ final class SourcePruner {
 	private final Charset encoding;
 	private final Map<String, String> options;
 	private final Set<String> keepTypes;
+	private final boolean preserveFieldInitializers;
 	private final Map<Path, String> sources = new LinkedHashMap<>();
 	private final Map<Path, CompilationUnit> units = new LinkedHashMap<>();
 	private final Map<ASTNode, Declaration> declarations = new IdentityHashMap<>();
 	private final Map<String, Declaration> bindings = new LinkedHashMap<>();
 
 	SourcePruner(List<Path> roots, Path target, List<Path> classpath, Charset encoding, String sourceLevel,
-			List<String> keepTypes) throws IOException {
+			List<String> keepTypes, boolean preserveFieldInitializers) throws IOException {
 		for (Path root : roots) {
 			if (Files.isSymbolicLink(root)) {
 				throw new IOException("Symbolic source roots are not supported: " + root);
@@ -146,6 +150,7 @@ final class SourcePruner {
 		this.classpath = List.copyOf(classpath);
 		this.encoding = encoding;
 		this.keepTypes = Set.copyOf(keepTypes);
+		this.preserveFieldInitializers = preserveFieldInitializers;
 		options = new HashMap<>();
 		if (!JavaCore.getAllVersions().contains(sourceLevel)) {
 			throw new IllegalArgumentException("JDT does not support Java source level " + sourceLevel
@@ -316,9 +321,8 @@ final class SourcePruner {
 				for (Object modifier : parent.modifiers()) {
 					scan(declaration, (ASTNode) modifier);
 				}
-				if (field.getInitializer() != null && owner != null
-						&& field.getInitializer().resolveConstantExpressionValue() == null
-						&& !(field.getInitializer() instanceof NullLiteral)) {
+				if (preserveFieldInitializers && field.getInitializer() != null && owner != null
+						&& !isEffectFreeInitializer(field.getInitializer())) {
 					owner.dependencies.add(declaration);
 				}
 			}
@@ -374,6 +378,20 @@ final class SourcePruner {
 			}
 		}
 		return live;
+	}
+
+	private static boolean isEffectFreeInitializer(Expression expression) {
+		if (expression instanceof NullLiteral || expression.resolveConstantExpressionValue() != null) {
+			return true;
+		}
+		if (expression instanceof ArrayInitializer initializer) {
+			return initializer.expressions().stream()
+					.allMatch(element -> isEffectFreeInitializer((Expression) element));
+		}
+		if (expression instanceof ArrayCreation creation && creation.getInitializer() != null) {
+			return isEffectFreeInitializer(creation.getInitializer());
+		}
+		return false;
 	}
 
 	private boolean isKept(Declaration declaration) {

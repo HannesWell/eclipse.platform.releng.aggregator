@@ -56,13 +56,24 @@ removed. A kept type retains its members and nested types, and their dependencie
 If the selected folder contains all plugin sources, there are no Java entry points
 unless `keepTypes` are supplied.
 
-Constructors, abstract/overriding methods, enum constants, annotation members, and
-fields with potentially effectful initializers are retained when their containing
-type is reachable. Unused fields initialized to compile-time constants or `null`
-can be removed.
+Constructors, abstract/overriding methods, enum constants and annotation members
+are retained when their containing type is reachable.
+
+**Unused fields are removed regardless of their initializer by default.** This
+includes generated arrays such as `cFileName$DIMS` and handles such as
+`cAlternateFileName$ELEM_HANDLE`, along with dependencies used only by their
+initializers. This is intentionally unsafe: removing an initializer can remove
+side effects and exceptions, even when it calls a method outside the class.
+Use `-Dclean.preserveFieldInitializers=true` (or
+`<preserveFieldInitializers>true</preserveFieldInitializers>` in configuration) to
+retain unused fields with potentially effectful initializers. With this opt-out,
+compile-time constants, `null`, and arrays containing only such values (including
+nested arrays) can still be removed. Removing an unused array eliminates its
+allocation; allocation failures such as `OutOfMemoryError` are not preserved.
 Initializers and anonymous/local classes are analyzed but not pruned individually.
-This conservatively preserves dispatch contracts and initialization side effects;
-it is declaration reachability, not control-flow optimization. References from
+Dispatch contracts are conservatively preserved, but field initialization side
+effects are preserved only with the opt-out described above. This is declaration
+reachability, not control-flow optimization. References from
 unmodified imports outside the selected folder are also retained. Imports of
 removed declarations in modified files are removed.
 

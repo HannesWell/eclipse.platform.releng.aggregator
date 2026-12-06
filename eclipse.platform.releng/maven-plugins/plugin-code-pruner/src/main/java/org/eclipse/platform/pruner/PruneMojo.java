@@ -45,6 +45,10 @@ public class PruneMojo extends AbstractMojo {
 	@Parameter(property = "clean.dryRun", defaultValue = "true")
 	private boolean dryRun;
 
+	/** Retain unused fields whose initializers may have side effects or throw exceptions. */
+	@Parameter(property = "clean.preserveFieldInitializers", defaultValue = "false")
+	private boolean preserveFieldInitializers;
+
 	/** Fully qualified types whose complete declarations must be retained. */
 	@Parameter
 	private final List<String> keepTypes = new ArrayList<>();
@@ -97,7 +101,12 @@ public class PruneMojo extends AbstractMojo {
 			}
 			getLog().warn("Only Java references are considered. Manifest, extension, service and reflection "
 					+ "entry points must be listed in keepTypes.");
-			SourcePruner pruner = new SourcePruner(roots, target, classpath, charset, level, keepTypes);
+			if (!preserveFieldInitializers) {
+				getLog().warn("Unused fields and their initializer calls will be removed, even if they have side "
+						+ "effects. Set clean.preserveFieldInitializers=true to retain potentially effectful initializers.");
+			}
+			SourcePruner pruner = new SourcePruner(roots, target, classpath, charset, level, keepTypes,
+					preserveFieldInitializers);
 			SourcePruner.Plan plan = pruner.plan();
 			for (String declaration : plan.removedDeclarations()) {
 				getLog().info((dryRun ? "Would remove " : "Removing ") + declaration);
