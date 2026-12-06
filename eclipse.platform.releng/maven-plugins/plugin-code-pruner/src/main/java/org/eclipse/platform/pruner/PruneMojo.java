@@ -22,6 +22,7 @@ import org.apache.maven.project.MavenProject;
 import org.eclipse.tycho.core.BundleProject;
 import org.eclipse.tycho.core.TychoProject;
 import org.eclipse.tycho.core.osgitools.DefaultReactorProject;
+import org.eclipse.tycho.core.osgitools.project.BuildOutputJar;
 import org.eclipse.tycho.core.osgitools.project.EclipsePluginProject;
 
 /**
@@ -79,6 +80,13 @@ public class PruneMojo extends AbstractMojo {
 					|| pluginProject.getOutputJars().stream().anyMatch(jar -> !jar.getFilesToExclude().isEmpty())) {
 				throw new MojoFailureException("Source exclusions are not supported; refusing to prune.");
 			}
+			List<Path> outputs = pluginProject.getOutputJars().stream().map(BuildOutputJar::getOutputDirectory)
+					.map(File::toPath).map(path -> path.toAbsolutePath().normalize()).toList();
+			List<Path> classpath = bundleProject.getClasspath(reactorProject).stream()
+					.filter(entry -> entry.getMavenProject() == null
+					|| !entry.getMavenProject().sameProject(reactorProject))
+					.flatMap(entry -> entry.getLocations().stream()).map(File::toPath)
+					.filter(path -> !outputs.contains(path.toAbsolutePath().normalize())).distinct().toList();
 			String level = sourceLevel != null ? sourceLevel : pluginProject.getBuildProperties().getJavacSource();
 			if (level == null || level.isBlank()) {
 				level = Integer.toString(Runtime.version().feature());
@@ -97,7 +105,7 @@ public class PruneMojo extends AbstractMojo {
 				getLog().warn("Unused fields and their initializer calls will be removed, even if they have side "
 						+ "effects. Set clean.preserveFieldInitializers=true to retain potentially effectful initializers.");
 			}
-			SourcePruner pruner = new SourcePruner(roots, target, charset, level, keepTypes,
+			SourcePruner pruner = new SourcePruner(roots, target, classpath, charset, level, keepTypes,
 					preserveFieldInitializers);
 			SourcePruner.Plan plan = pruner.plan();
 			for (String declaration : plan.removedDeclarations()) {
