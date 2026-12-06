@@ -30,7 +30,7 @@ class ProjectSourcesTest {
 		Path base = directory.resolve("plugin");
 		ProjectSources sources = ProjectSources.resolve(base, List.of(base.resolve("src"), base.resolve("vendor")),
 				Path.of(target));
-		return new SourcePruner(sources.roots(), sources.targets(), StandardCharsets.UTF_8, "21", List.of(), false)
+		return new SourcePruner(sources.roots(), sources.targets(), List.of(), StandardCharsets.UTF_8, "21", List.of(), false)
 				.plan();
 	}
 

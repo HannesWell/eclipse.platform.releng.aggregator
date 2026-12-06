@@ -32,7 +32,7 @@ class SourcePrunerTest {
 
 	private SourcePruner.Plan plan(boolean preserveFieldInitializers, String... kept) throws IOException {
 		return new SourcePruner(List.of(directory.resolve("src"), directory.resolve("vendor")),
-				directory.resolve("vendor"), List.of(), StandardCharsets.UTF_8, "21", List.of(kept),
+				List.of(directory.resolve("vendor")), List.of(), StandardCharsets.UTF_8, "21", List.of(kept),
 				preserveFieldInitializers).plan();
 	}
 
@@ -333,6 +333,17 @@ class SourcePrunerTest {
 	}
 
 	@Test
+	void rejectsDuplicatePackageAndFileNamesBeforeModifyingSources() throws Exception {
+		source("src/app/Main.java", "package app; class Main {}");
+		Path first = source("src/lib/Duplicate.java", "package lib; class First {}");
+		Path second = source("vendor/lib/Duplicate.java", "package lib; class Second {}");
+		IOException error = assertThrows(IOException.class, this::plan);
+		assertTrue(error.getMessage().contains("same package and filename"));
+		assertTrue(Files.exists(first));
+		assertTrue(Files.exists(second));
+	}
+
+	@Test
 	void refusesConcurrentSourceChangesBeforeApplyingAnyEdits() throws Exception {
 		source("src/app/Main.java", "package app; public class Main {}");
 		Path first = source("vendor/lib/First.java", "package lib; class First {}");
@@ -349,7 +360,7 @@ class SourcePrunerTest {
 		source("src/app/Main.java", "package app; public class Main {}");
 		source("vendor/lib/Dead.java", "package lib; class Dead {}");
 		Path outside = Files.createDirectory(directory.resolve("not-source"));
-		assertThrows(IOException.class, () -> new SourcePruner(List.of(directory.resolve("src")), outside, List.of(),
+		assertThrows(IOException.class, () -> new SourcePruner(List.of(directory.resolve("src")), List.of(outside), List.of(),
 				StandardCharsets.UTF_8, "21", List.of(), false));
 		Files.createSymbolicLink(directory.resolve("vendor/link"), directory.resolve("src"));
 		assertThrows(IOException.class, this::plan);

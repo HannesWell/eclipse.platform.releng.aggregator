@@ -3,21 +3,24 @@
 A standalone Maven plugin for Tycho 5.0.4 `eclipse-plugin` projects. It uses JDT's
 binding-resolving AST parser and Tycho's resolved bundle classpath and source roots
 to remove unreachable Java types, methods and fields from a selected source folder.
-Java 21 or newer and Maven 3.9.12 or newer are required to build the plugin.
+Java 25 or newer and Maven 3.9.12 or newer are required to build the plugin.
 
 Build and install without building the Eclipse SDK:
 
 ```sh
-mvn -f maven-plugins/plugin-code-pruner/pom.xml clean install
+mvn -f eclipse.platform.releng/maven-plugins/plugin-code-pruner/pom.xml clean install
 ```
+
+The Tycho integration tests are disabled by default; enable them with
+`-Dinvoker.skipInstallation=false -Dinvoker.skipInvocation=false` on `verify`.
 
 Configure the plugin in the **consumer bundle's** POM:
 
 ```xml
 <plugin>
   <groupId>org.eclipse.platform</groupId>
-  <artifactId>plugin-code-pruner-maven-plugin</artifactId>
-  <version>4.42.0-SNAPSHOT</version>
+  <artifactId>code-cleaner-maven-plugin</artifactId>
+  <version>1.0.0-SNAPSHOT</version>
   <configuration>
     <sourceFolder>vendor</sourceFolder>
     <dryRun>true</dryRun>
@@ -29,7 +32,7 @@ Configure the plugin in the **consumer bundle's** POM:
   <executions>
     <execution>
       <goals>
-        <goal>prune</goal>
+        <goal>remove-unused-code</goal>
       </goals>
     </execution>
   </executions>
@@ -38,13 +41,13 @@ Configure the plugin in the **consumer bundle's** POM:
 
 The default phase is `process-sources`, after Tycho resolves the target platform
 and before compilation. Run `mvn process-sources` to inspect the dry-run log.
-After reviewing it, use `mvn process-sources -Dpruner.dryRun=false` to apply changes
+After reviewing it, use `mvn process-sources -Dclean.dryRun=false` to apply changes
 (omit the explicit `<dryRun>true</dryRun>` configuration to allow the CLI override).
 The goal can also be invoked directly:
 
 ```sh
-mvn org.eclipse.platform:plugin-code-pruner-maven-plugin:4.42.0-SNAPSHOT:prune \
-  -Dpruner.sourceFolder=vendor -Dpruner.sourceLevel=21
+mvn org.eclipse.platform:code-cleaner-maven-plugin:1.0.0-SNAPSHOT:remove-unused-code \
+  -Dclean.sourceFolder=vendor -Dclean.sourceLevel=21
 ```
 
 ## Reachability and safety
@@ -83,8 +86,6 @@ automatically considered. Supply `keepTypes` for those entry points and review
 the dry run before modifying sources. This tool cannot prove the absence of
 dynamic use or preserve binary compatibility for other bundles automatically.
 
-
-
 The selected folder must be a project-relative location within a declared Tycho
 source root. Eclipse linked resources in `.project` are resolved for both source
 roots and the selected folder, including nested folder links and linked Java
@@ -103,11 +104,12 @@ filesystem behavior.
 Filesystem symlinks and source exclusions remain unsupported. Duplicate or
 overlapping resolved locations are consolidated; nested linked folders shadowing
 existing physical directories are rejected. DTDs in `.project` are rejected.
-The entire plugin must parse without syntax errors. Proposed sources are parsed
-again in memory before any original is changed, including during a dry run.
-Missing external types do not prevent analysis. This validation does **not**
-detect compilation errors, dangling references or broken inheritance contracts.
-Run the consumer's Tycho build and runtime tests afterward.
+The entire plugin must parse without compilation errors using the resolved
+classpath. For binding resolution, all source files are staged under their
+declared package paths; files with the same package and filename are rejected.
+Proposed sources are staged and parsed again before any original is changed,
+including during a dry run. Run the consumer's Tycho build and runtime tests
+afterward.
 
 Source files are edited **in place**, and Java files with no remaining types are
 deleted; non-Java files and sources outside the selected folder are not changed.
@@ -115,9 +117,9 @@ Use version control to review/revert modifications. Files are checked for
 concurrent edits before applying the plan, but filesystem failures during writes
 can still leave a partially applied plan.
 
-`pruner.sourceLevel` defaults to Tycho's `javacSource`, then the running JDK's
+`clean.sourceLevel` defaults to Tycho's `javacSource`, then the running JDK's
 language level; configure it explicitly for BREE/toolchain builds.
-`pruner.encoding` defaults to `project.build.sourceEncoding`, then UTF-8.
+`clean.encoding` defaults to `project.build.sourceEncoding`, then UTF-8.
 The running JDK supplies JDT's system library; use the consumer's intended JDK.
 Reactor dependencies must already have compiled output available to JDT; prefer
 `mvn verify` over `process-sources` when building dependent bundles together.
