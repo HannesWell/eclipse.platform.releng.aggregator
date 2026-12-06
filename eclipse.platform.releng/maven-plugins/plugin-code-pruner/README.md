@@ -83,12 +83,31 @@ automatically considered. Supply `keepTypes` for those entry points and review
 the dry run before modifying sources. This tool cannot prove the absence of
 dynamic use or preserve binary compatibility for other bundles automatically.
 
-The selected folder must be inside a Tycho source root and the bundle project.
-Symlinked or overlapping source roots and source exclusions are rejected.
-The entire plugin must parse without compilation errors using the resolved
-classpath. Proposed sources are parsed again in temporary source roots before
-any original is changed, including during a dry run. This is not a substitute for
-running the consumer's Tycho build and runtime tests afterward.
+
+
+The selected folder must be a project-relative location within a declared Tycho
+source root. Eclipse linked resources in `.project` are resolved for both source
+roots and the selected folder, including nested folder links and linked Java
+files. Use the link's project-relative name in `sourceFolder`, for example
+`vendor` or `vendor/lib`, even if its physical location is outside the project.
+Absolute `<location>`, file `<locationURI>`, `PROJECT_LOC`,
+`PARENT-n-PROJECT_LOC` and custom variables are resolved by Tycho's Eclipse
+project model. Missing or unresolved locations fail before any edits.
+
+**Linked sources are modified at their physical locations**, which may be shared
+with other projects. The log lists selected physical locations, including during
+a dry run. Review these paths before disabling dry-run mode. Links outside
+declared source roots are not analyzed. Projects without `.project` retain normal
+filesystem behavior.
+
+Filesystem symlinks and source exclusions remain unsupported. Duplicate or
+overlapping resolved locations are consolidated; nested linked folders shadowing
+existing physical directories are rejected. DTDs in `.project` are rejected.
+The entire plugin must parse without syntax errors. Proposed sources are parsed
+again in memory before any original is changed, including during a dry run.
+Missing external types do not prevent analysis. This validation does **not**
+detect compilation errors, dangling references or broken inheritance contracts.
+Run the consumer's Tycho build and runtime tests afterward.
 
 Source files are edited **in place**, and Java files with no remaining types are
 deleted; non-Java files and sources outside the selected folder are not changed.

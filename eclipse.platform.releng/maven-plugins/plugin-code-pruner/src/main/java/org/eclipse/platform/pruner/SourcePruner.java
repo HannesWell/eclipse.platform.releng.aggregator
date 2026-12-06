@@ -113,7 +113,7 @@ final class SourcePruner {
 	}
 
 	private final SequencedSet<Path> roots = new LinkedHashSet<>();
-	private final Path target;
+	private final SequencedSet<Path> targets = new LinkedHashSet<>();
 	private final List<Path> classpath;
 	private final Charset encoding;
 	private final Map<String, String> options;
@@ -124,13 +124,13 @@ final class SourcePruner {
 	private final Map<ASTNode, Declaration> declarations = new IdentityHashMap<>();
 	private final Map<String, Declaration> bindings = new LinkedHashMap<>();
 
-	SourcePruner(List<Path> roots, Path target, List<Path> classpath, Charset encoding, String sourceLevel,
+	SourcePruner(List<Path> roots, List<Path> targets, List<Path> classpath, Charset encoding, String sourceLevel,
 			List<String> keepTypes, boolean preserveFieldInitializers) throws IOException {
 		for (Path root : roots) {
 			if (Files.isSymbolicLink(root)) {
 				throw new IOException("Symbolic source roots are not supported: " + root);
 			}
-			if (!Files.isDirectory(root)) {
+			if (!Files.isDirectory(root) && (!Files.isRegularFile(root) || !root.toString().endsWith(".java"))) {
 				throw new IOException("Source root does not exist: " + root);
 			}
 			Path real = root.toRealPath();
@@ -143,9 +143,12 @@ final class SourcePruner {
 				throw new IOException("Overlapping source roots are not supported: " + root);
 			}
 		}
-		this.target = target.toRealPath();
-		if (this.roots.stream().noneMatch(this.target::startsWith)) {
-			throw new IOException("Selected folder is not within a Tycho source root: " + target);
+		for (Path target : targets) {
+			Path real = target.toRealPath();
+			if (this.roots.stream().noneMatch(real::startsWith)) {
+				throw new IOException("Selected folder is not within a Tycho source root: " + target);
+			}
+			this.targets.add(real);
 		}
 		this.classpath = List.copyOf(classpath);
 		this.encoding = encoding;
@@ -179,7 +182,7 @@ final class SourcePruner {
 		Map<Path, Change> changes = new LinkedHashMap<>();
 		List<String> removed = new ArrayList<>();
 		units.forEach((file, unit) -> {
-			if (!file.startsWith(target)) {
+			if (!isTarget(file)) {
 				return;
 			}
 			ASTRewrite rewrite = ASTRewrite.create(unit.getAST());
@@ -333,13 +336,12 @@ final class SourcePruner {
 			if (declaration.node instanceof MethodDeclaration method && owner != null) {
 				IMethodBinding binding = (IMethodBinding) declaration.binding;
 				List<IMethodBinding> overridden = overriddenMethods(binding);
-				overridden.stream().map(this::find).filter(Objects::nonNull)
-				.forEach(declaration.dependencies::add);
+				overridden.stream().map(this::find).filter(Objects::nonNull).forEach(declaration.dependencies::add);
 				if (method.isConstructor() || Modifier.isAbstract(binding.getModifiers()) || !overridden.isEmpty()) {
 					owner.dependencies.add(declaration);
 				}
 			}
-			if (!declaration.file.startsWith(target) || isKept(declaration)) {
+			if (!isTarget(declaration.file) || isKept(declaration)) {
 				seeds.add(declaration);
 			}
 		}
@@ -360,7 +362,7 @@ final class SourcePruner {
 			}
 		}
 		units.forEach((path, unit) -> {
-			if (!path.startsWith(target)) {
+			if (!isTarget(path)) {
 				for (Object value : unit.imports()) {
 					Declaration dependency = find(((ImportDeclaration) value).resolveBinding());
 					if (dependency != null) {
@@ -378,6 +380,10 @@ final class SourcePruner {
 			}
 		}
 		return live;
+	}
+
+	private boolean isTarget(Path file) {
+		return targets.stream().anyMatch(file::startsWith);
 	}
 
 	private static boolean isEffectFreeInitializer(Expression expression) {
