@@ -10,10 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collection;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -22,10 +19,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
-import java.util.Objects;
 import java.util.SequencedSet;
 import java.util.Set;
-import java.util.function.BiConsumer;
 import java.util.stream.Stream;
 
 import org.eclipse.jdt.core.JavaCore;
@@ -35,28 +30,28 @@ import org.eclipse.jdt.core.dom.ASTNode;
 import org.eclipse.jdt.core.dom.ASTParser;
 import org.eclipse.jdt.core.dom.ASTVisitor;
 import org.eclipse.jdt.core.dom.AbstractTypeDeclaration;
+import org.eclipse.jdt.core.dom.Annotation;
 import org.eclipse.jdt.core.dom.AnnotationTypeMemberDeclaration;
 import org.eclipse.jdt.core.dom.ArrayCreation;
 import org.eclipse.jdt.core.dom.ArrayInitializer;
-import org.eclipse.jdt.core.dom.ClassInstanceCreation;
+import org.eclipse.jdt.core.dom.BooleanLiteral;
+import org.eclipse.jdt.core.dom.CharacterLiteral;
 import org.eclipse.jdt.core.dom.CompilationUnit;
-import org.eclipse.jdt.core.dom.ConstructorInvocation;
-import org.eclipse.jdt.core.dom.CreationReference;
 import org.eclipse.jdt.core.dom.EnumConstantDeclaration;
+import org.eclipse.jdt.core.dom.EnumDeclaration;
 import org.eclipse.jdt.core.dom.Expression;
 import org.eclipse.jdt.core.dom.FieldDeclaration;
-import org.eclipse.jdt.core.dom.FileASTRequestor;
-import org.eclipse.jdt.core.dom.IBinding;
-import org.eclipse.jdt.core.dom.IMethodBinding;
-import org.eclipse.jdt.core.dom.ITypeBinding;
-import org.eclipse.jdt.core.dom.IVariableBinding;
 import org.eclipse.jdt.core.dom.ImportDeclaration;
 import org.eclipse.jdt.core.dom.Javadoc;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.Modifier;
 import org.eclipse.jdt.core.dom.NullLiteral;
+import org.eclipse.jdt.core.dom.NumberLiteral;
+import org.eclipse.jdt.core.dom.RecordDeclaration;
 import org.eclipse.jdt.core.dom.SimpleName;
-import org.eclipse.jdt.core.dom.SuperConstructorInvocation;
+import org.eclipse.jdt.core.dom.StringLiteral;
+import org.eclipse.jdt.core.dom.TextBlock;
+import org.eclipse.jdt.core.dom.TypeDeclaration;
 import org.eclipse.jdt.core.dom.VariableDeclarationFragment;
 import org.eclipse.jdt.core.dom.rewrite.ASTRewrite;
 import org.eclipse.jface.text.BadLocationException;
@@ -87,34 +82,29 @@ final class SourcePruner {
 
 	private static final class Declaration {
 		final ASTNode node;
-		final IBinding binding;
+		final String identifier;
+		final String qualifiedName;
 		final Path file;
 		final Set<Declaration> dependencies = new LinkedHashSet<>();
 
-		Declaration(ASTNode node, IBinding binding, Path file) {
+		Declaration(ASTNode node, String identifier, String qualifiedName, Path file) {
 			this.node = node;
-			this.binding = binding;
+			this.identifier = identifier;
+			this.qualifiedName = qualifiedName;
 			this.file = file;
 		}
 
 		String name() {
-			if (binding instanceof ITypeBinding type) {
-				return type.getQualifiedName();
+			if (node instanceof MethodDeclaration method) {
+				return qualifiedName + "(" + String.join(", ",
+						method.parameters().stream().map(Object::toString).toList()) + ")";
 			}
-			if (binding instanceof IMethodBinding method) {
-				return method.getDeclaringClass().getQualifiedName() + "#" + method.getName() + "("
-						+ String.join(", ",
-								Arrays.stream(method.getParameterTypes()).map(ITypeBinding::getQualifiedName).toList())
-						+ ")";
-			}
-			IVariableBinding field = (IVariableBinding) binding;
-			return field.getDeclaringClass().getQualifiedName() + "#" + field.getName();
+			return qualifiedName;
 		}
 	}
 
 	private final SequencedSet<Path> roots = new LinkedHashSet<>();
 	private final Path target;
-	private final List<Path> classpath;
 	private final Charset encoding;
 	private final Map<String, String> options;
 	private final Set<String> keepTypes;
@@ -122,9 +112,10 @@ final class SourcePruner {
 	private final Map<Path, String> sources = new LinkedHashMap<>();
 	private final Map<Path, CompilationUnit> units = new LinkedHashMap<>();
 	private final Map<ASTNode, Declaration> declarations = new IdentityHashMap<>();
-	private final Map<String, Declaration> bindings = new LinkedHashMap<>();
+	private final Map<String, List<Declaration>> names = new LinkedHashMap<>();
+	private final List<Declaration> orderedDeclarations = new ArrayList<>();
 
-	SourcePruner(List<Path> roots, Path target, List<Path> classpath, Charset encoding, String sourceLevel,
+	SourcePruner(List<Path> roots, Path target, Charset encoding, String sourceLevel,
 			List<String> keepTypes, boolean preserveFieldInitializers) throws IOException {
 		for (Path root : roots) {
 			if (Files.isSymbolicLink(root)) {
@@ -147,14 +138,13 @@ final class SourcePruner {
 		if (this.roots.stream().noneMatch(this.target::startsWith)) {
 			throw new IOException("Selected folder is not within a Tycho source root: " + target);
 		}
-		this.classpath = List.copyOf(classpath);
 		this.encoding = encoding;
 		this.keepTypes = Set.copyOf(keepTypes);
 		this.preserveFieldInitializers = preserveFieldInitializers;
 		options = new HashMap<>();
 		if (!JavaCore.getAllVersions().contains(sourceLevel)) {
 			throw new IllegalArgumentException("JDT does not support Java source level " + sourceLevel
-					+ "; configure pruner.sourceLevel explicitly.");
+					+ "; configure clean.sourceLevel explicitly.");
 		}
 		JavaCore.setComplianceOptions(sourceLevel, options);
 		options.put(JavaCore.COMPILER_DOC_COMMENT_SUPPORT, JavaCore.DISABLED);
@@ -173,7 +163,9 @@ final class SourcePruner {
 				}
 			}
 		}
-		parse(roots, sources.keySet().stream().toList(), units::put);
+		for (Entry<Path, String> source : sources.entrySet()) {
+			units.put(source.getKey(), parse(source.getKey(), source.getValue()));
+		}
 		indexDeclarations();
 		Set<Declaration> live = reachableDeclarations();
 		Map<Path, Change> changes = new LinkedHashMap<>();
@@ -186,7 +178,7 @@ final class SourcePruner {
 			Set<ASTNode> dead = Collections.newSetFromMap(new IdentityHashMap<>());
 			declarations.values().stream().filter(d -> d.file.equals(file) && !live.contains(d))
 			.forEach(d -> dead.add(d.node));
-			for (Declaration declaration : bindings.values()) {
+			for (Declaration declaration : orderedDeclarations) {
 				if (dead.contains(declaration.node)) {
 					removed.add(declaration.name());
 					if (!hasDeadAncestor(declaration.node, dead)) {
@@ -197,9 +189,10 @@ final class SourcePruner {
 			boolean removedImport = false;
 			for (Object value : unit.imports()) {
 				ImportDeclaration imported = (ImportDeclaration) value;
-				Declaration declaration = find(imported.resolveBinding());
-				if (declaration != null && !live.contains(declaration)
-						&& !hasLiveOverload(imported.resolveBinding(), live)) {
+				String importedName = imported.getName().getFullyQualifiedName();
+				List<Declaration> candidates = imported.isOnDemand() ? List.of()
+						: find(importedName.substring(importedName.lastIndexOf('.') + 1));
+				if (!candidates.isEmpty() && candidates.stream().noneMatch(live::contains)) {
 					rewrite.remove(imported, null);
 					removedImport = true;
 				}
@@ -224,34 +217,24 @@ final class SourcePruner {
 		return new Plan(Collections.unmodifiableMap(changes), removed.stream().sorted().toList(), encoding);
 	}
 
-	private void parse(Collection<Path> sourceRoots, List<Path> files, BiConsumer<Path, CompilationUnit> consumer)
-			throws IOException {
+	private CompilationUnit parse(Path file, String source) throws IOException {
 		ASTParser parser = ASTParser.newParser(AST.getJLSLatest());
-		parser.setResolveBindings(true);
-		parser.setBindingsRecovery(false);
+		parser.setKind(ASTParser.K_COMPILATION_UNIT);
+		parser.setResolveBindings(false);
 		parser.setStatementsRecovery(false);
 		parser.setCompilerOptions(options);
-		parser.setEnvironment(classpath.stream().map(Path::toString).toArray(String[]::new),
-				sourceRoots.stream().map(Path::toString).toArray(String[]::new),
-				sourceRoots.stream().map(root -> encoding.name()).toArray(String[]::new), true);
+		parser.setSource(source.toCharArray());
+		CompilationUnit unit = (CompilationUnit) parser.createAST(null);
 		List<String> errors = new ArrayList<>();
-		parser.createASTs(files.stream().map(Path::toString).toArray(String[]::new),
-				files.stream().map(file -> encoding.name()).toArray(String[]::new), new String[0],
-				new FileASTRequestor() {
-			@Override
-			public void acceptAST(String sourceFilePath, CompilationUnit ast) {
-				for (IProblem problem : ast.getProblems()) {
-					if (problem.isError()) {
-						errors.add(sourceFilePath + ":" + problem.getSourceLineNumber() + ": "
-								+ problem.getMessage());
-					}
-				}
-				consumer.accept(Path.of(sourceFilePath), ast);
+		for (IProblem problem : unit.getProblems()) {
+			if (problem.isError()) {
+				errors.add(file + ":" + problem.getSourceLineNumber() + ": " + problem.getMessage());
 			}
-		}, null);
+		}
 		if (!errors.isEmpty()) {
 			throw new IOException("Source analysis failed; no sources were modified:\n" + String.join("\n", errors));
 		}
+		return unit;
 	}
 
 	private void indexDeclarations() throws IOException {
@@ -260,29 +243,26 @@ final class SourcePruner {
 				@Override
 				public boolean preVisit2(ASTNode node) {
 					if (node instanceof AbstractTypeDeclaration type && isMember(type)) {
-						add(type, type.resolveBinding(), path);
+						add(type, type.getName(), path);
 					} else if (node instanceof MethodDeclaration method && isMember(method)) {
-						add(method, method.resolveBinding(), path);
+						add(method, method.getName(), path);
 					} else if (node instanceof AnnotationTypeMemberDeclaration member) {
-						add(member, member.resolveBinding(), path);
+						add(member, member.getName(), path);
 					} else if (node instanceof VariableDeclarationFragment field
 							&& field.getParent() instanceof FieldDeclaration && isMember(field.getParent())) {
-						add(field, field.resolveBinding(), path);
+						add(field, field.getName(), path);
 					} else if (node instanceof EnumConstantDeclaration constant) {
-						add(constant, constant.resolveVariable(), path);
+						add(constant, constant.getName(), path);
 					}
 					return true;
 				}
 			});
 
 		});
-		if (declarations.values().stream().anyMatch(d -> d.binding == null || d.binding.isRecovered())) {
-			throw new IOException("Unresolved declaration bindings; no sources were modified.");
-		}
 		Set<String> found = new HashSet<>();
-		for (Declaration declaration : bindings.values()) {
-			if (declaration.binding instanceof ITypeBinding type) {
-				found.add(type.getQualifiedName());
+		for (Declaration declaration : orderedDeclarations) {
+			if (declaration.node instanceof AbstractTypeDeclaration) {
+				found.add(declaration.qualifiedName);
 			}
 		}
 		if (!found.containsAll(keepTypes)) {
@@ -299,17 +279,25 @@ final class SourcePruner {
 		return node.getParent() instanceof AbstractTypeDeclaration && isMember(node.getParent());
 	}
 
-	private void add(ASTNode node, IBinding binding, Path file) {
-		Declaration declaration = new Declaration(node, binding, file);
-		declarations.put(node, declaration);
-		if (binding != null && !binding.isRecovered()) {
-			bindings.put(key(binding), declaration);
+	private void add(ASTNode node, SimpleName name, Path file) {
+		Declaration owner = owner(node);
+		String prefix;
+		if (owner != null) {
+			prefix = owner.qualifiedName + (node instanceof AbstractTypeDeclaration ? "." : "#");
+		} else {
+			var packageDeclaration = units.get(file).getPackage();
+			prefix = packageDeclaration == null ? "" : packageDeclaration.getName().getFullyQualifiedName() + ".";
 		}
+		Declaration declaration = new Declaration(node, name.getIdentifier(), prefix + name.getIdentifier(), file);
+		declarations.put(node, declaration);
+		orderedDeclarations.add(declaration);
+		names.computeIfAbsent(declaration.identifier, _ -> new ArrayList<>()).add(declaration);
 	}
 
 	private Set<Declaration> reachableDeclarations() {
 		Set<Declaration> seeds = new LinkedHashSet<>();
-		for (Declaration declaration : bindings.values()) {
+		for (Declaration declaration : orderedDeclarations) {
+			declaration.dependencies.addAll(find(declaration.identifier));
 			Declaration owner = owner(declaration.node);
 			if (owner != null) {
 				declaration.dependencies.add(owner);
@@ -331,11 +319,8 @@ final class SourcePruner {
 				owner.dependencies.add(declaration);
 			}
 			if (declaration.node instanceof MethodDeclaration method && owner != null) {
-				IMethodBinding binding = (IMethodBinding) declaration.binding;
-				List<IMethodBinding> overridden = overriddenMethods(binding);
-				overridden.stream().map(this::find).filter(Objects::nonNull)
-				.forEach(declaration.dependencies::add);
-				if (method.isConstructor() || Modifier.isAbstract(binding.getModifiers()) || !overridden.isEmpty()) {
+				if (method.isConstructor() || Modifier.isAbstract(method.getModifiers())
+						|| preservesDispatchContract(method, owner)) {
 					owner.dependencies.add(declaration);
 				}
 			}
@@ -350,10 +335,7 @@ final class SourcePruner {
 				unit.accept(new ASTVisitor() {
 					@Override
 					public boolean visit(SimpleName name) {
-						Declaration dependency = find(name.resolveBinding());
-						if (dependency != null) {
-							seeds.add(dependency);
-						}
+						seeds.addAll(find(name.getIdentifier()));
 						return true;
 					}
 				});
@@ -362,10 +344,13 @@ final class SourcePruner {
 		units.forEach((path, unit) -> {
 			if (!path.startsWith(target)) {
 				for (Object value : unit.imports()) {
-					Declaration dependency = find(((ImportDeclaration) value).resolveBinding());
-					if (dependency != null) {
-						seeds.add(dependency);
-					}
+					((ImportDeclaration) value).accept(new ASTVisitor() {
+						@Override
+						public boolean visit(SimpleName name) {
+							seeds.addAll(find(name.getIdentifier()));
+							return true;
+						}
+					});
 				}
 			}
 		});
@@ -381,7 +366,10 @@ final class SourcePruner {
 	}
 
 	private static boolean isEffectFreeInitializer(Expression expression) {
-		if (expression instanceof NullLiteral || expression.resolveConstantExpressionValue() != null) {
+		if (expression instanceof NullLiteral
+				|| expression instanceof BooleanLiteral || expression instanceof CharacterLiteral
+				|| expression instanceof NumberLiteral || expression instanceof StringLiteral
+				|| expression instanceof TextBlock) {
 			return true;
 		}
 		if (expression instanceof ArrayInitializer initializer) {
@@ -396,7 +384,7 @@ final class SourcePruner {
 
 	private boolean isKept(Declaration declaration) {
 		for (Declaration current = declaration; current != null; current = owner(current.node)) {
-			if (current.binding instanceof ITypeBinding type && keepTypes.contains(type.getQualifiedName())) {
+			if (current.node instanceof AbstractTypeDeclaration && keepTypes.contains(current.qualifiedName)) {
 				return true;
 			}
 		}
@@ -429,105 +417,39 @@ final class SourcePruner {
 			@Override
 			public boolean visit(SimpleName node) {
 				if (!node.isDeclaration()) {
-					reference(node.resolveBinding());
+					declaration.dependencies.addAll(find(node.getIdentifier()));
 				}
 				return true;
-			}
-
-			@Override
-			public boolean visit(ClassInstanceCreation node) {
-				reference(node.resolveConstructorBinding());
-				return true;
-			}
-
-			@Override
-			public boolean visit(ConstructorInvocation node) {
-				reference(node.resolveConstructorBinding());
-				return true;
-			}
-
-			@Override
-			public boolean visit(SuperConstructorInvocation node) {
-				reference(node.resolveConstructorBinding());
-				return true;
-			}
-
-			@Override
-			public boolean visit(CreationReference node) {
-				reference(node.resolveMethodBinding());
-				return true;
-			}
-
-			private void reference(IBinding binding) {
-				Declaration dependency = find(binding);
-				if (dependency != null) {
-					declaration.dependencies.add(dependency);
-				}
 			}
 		});
 	}
 
-	private static List<IMethodBinding> overriddenMethods(IMethodBinding method) {
-		List<IMethodBinding> result = new ArrayList<>();
-		ITypeBinding type = method.getDeclaringClass();
-		ArrayDeque<ITypeBinding> pending = new ArrayDeque<>();
-		if (type.getSuperclass() != null) {
-			pending.add(type.getSuperclass());
-		}
-		pending.addAll(List.of(type.getInterfaces()));
-		Set<String> seen = new HashSet<>();
-		while (!pending.isEmpty()) {
-			ITypeBinding parent = pending.removeFirst();
-			if (!seen.add(parent.getKey())) {
-				continue;
-			}
-			for (IMethodBinding inherited : parent.getDeclaredMethods()) {
-				if (method.overrides(inherited)) {
-					result.add(inherited);
-				}
-			}
-			if (parent.getSuperclass() != null) {
-				pending.add(parent.getSuperclass());
-			}
-			pending.addAll(List.of(parent.getInterfaces()));
-		}
-		return result;
-	}
-
-	private boolean hasLiveOverload(IBinding binding, Set<Declaration> live) {
-		if (!(binding instanceof IMethodBinding method)) {
+	private static boolean preservesDispatchContract(MethodDeclaration method, Declaration owner) {
+		if (Modifier.isPrivate(method.getModifiers()) || Modifier.isStatic(method.getModifiers())) {
 			return false;
 		}
-		return live.stream()
-				.anyMatch(declaration -> declaration.binding instanceof IMethodBinding candidate
-						&& candidate.getName().equals(method.getName())
-						&& candidate.getDeclaringClass().isEqualTo(method.getDeclaringClass()));
+		if (Set.of("equals", "hashCode", "toString", "clone", "finalize").contains(method.getName().getIdentifier())) {
+			return true;
+		}
+		if (method.modifiers().stream().anyMatch(modifier -> modifier instanceof Annotation annotation
+				&& (annotation.getTypeName().getFullyQualifiedName().equals("Override")
+						|| annotation.getTypeName().getFullyQualifiedName().equals("java.lang.Override")))) {
+			return true;
+		}
+		if (owner.node instanceof TypeDeclaration type) {
+			return type.getSuperclassType() != null || !type.superInterfaceTypes().isEmpty();
+		}
+		if (owner.node instanceof EnumDeclaration type) {
+			return !type.superInterfaceTypes().isEmpty();
+		}
+		if (owner.node instanceof RecordDeclaration type) {
+			return !type.superInterfaceTypes().isEmpty();
+		}
+		return false;
 	}
 
-	private Declaration find(IBinding binding) {
-		if (binding == null) {
-			return null;
-		}
-		Declaration declaration = bindings.get(key(binding));
-		if (declaration == null && binding instanceof IMethodBinding method) {
-			// Implicit constructors and record accessors have no source declaration of
-			// their own.
-			declaration = bindings.get(key(method.getDeclaringClass()));
-		}
-		return declaration;
-	}
-
-	private static String key(IBinding binding) {
-		if (binding instanceof ITypeBinding type) {
-			return type.getTypeDeclaration().getKey();
-		}
-		if (binding instanceof IMethodBinding method) {
-			return method.getMethodDeclaration().getKey();
-		}
-		if (binding instanceof IVariableBinding field) {
-			return field.getVariableDeclaration().getKey();
-		}
-		return binding.getKey();
+	private List<Declaration> find(String identifier) {
+		return names.getOrDefault(identifier, List.of());
 	}
 
 	private static boolean hasDeadAncestor(ASTNode node, Set<ASTNode> dead) {
@@ -554,38 +476,9 @@ final class SourcePruner {
 	}
 
 	private void validate(Map<Path, Change> changes) throws IOException {
-		if (changes.isEmpty()) {
-			return;
-		}
-		Path temporary = Files.createTempDirectory("plugin-code-pruner-");
-		try {
-			List<Path> stagedRoots = new ArrayList<>();
-			List<Path> stagedFiles = new ArrayList<>();
-			int i = 0;
-			for (Path root : roots) {
-				Path staged = Files.createDirectory(temporary.resolve(Integer.toString(i++)));
-				stagedRoots.add(staged);
-				for (var source : sources.entrySet()) {
-					if (!source.getKey().startsWith(root)) {
-						continue;
-					}
-					Change change = changes.get(source.getKey());
-					String text = change == null ? source.getValue() : change.replacement();
-					if (text != null) {
-						Path file = staged.resolve(root.relativize(source.getKey()));
-						Files.createDirectories(file.getParent());
-						Files.writeString(file, text, encoding);
-						stagedFiles.add(file);
-					}
-				}
-			}
-			parse(stagedRoots, stagedFiles, (_, _) -> {
-			});
-		} finally {
-			try (Stream<Path> files = Files.walk(temporary)) {
-				for (Path file : files.sorted(Comparator.reverseOrder()).toList()) {
-					Files.delete(file);
-				}
+		for (Entry<Path, Change> entry : changes.entrySet()) {
+			if (entry.getValue().replacement() != null) {
+				parse(entry.getKey(), entry.getValue().replacement());
 			}
 		}
 	}

@@ -32,12 +32,12 @@ class SourcePrunerTest {
 
     private SourcePruner.Plan plan(boolean preserveFieldInitializers, String... kept) throws IOException {
         return new SourcePruner(List.of(directory.resolve("src"), directory.resolve("vendor")),
-                directory.resolve("vendor"), List.of(), StandardCharsets.UTF_8, "21", List.of(kept),
+                directory.resolve("vendor"), StandardCharsets.UTF_8, "21", List.of(kept),
                 preserveFieldInitializers).plan();
     }
 
     @Test
-    void removesUnreachableCyclesAndMembersButKeepsTransitiveOverloadedCalls() throws Exception {
+    void removesUnreachableCyclesAndMembersButKeepsAllOverloads() throws Exception {
         Path root = source("src/app/Main.java", """
                 package app;
                 import lib.Used;
@@ -75,11 +75,49 @@ class SourcePrunerTest {
         assertFalse(pruned.contains("discarded"));
         assertFalse(pruned.contains("unusedLiteral"));
         assertFalse(pruned.contains("UNUSED_CONSTANT"));
-        assertFalse(pruned.contains("value(String n)"));
+        assertTrue(pruned.contains("value(String n)"));
         assertFalse(pruned.contains("cycleA"));
         assertFalse(pruned.contains("UnusedNested"));
         assertFalse(Files.exists(dead));
         assertTrue(plan().changes().isEmpty(), "Pruning must be idempotent");
+    }
+
+    @Test
+    void retainsSameNamedMembersAndShadowedFieldsWithoutResolvingExternalTypes() throws Exception {
+        source("src/app/Main.java", """
+                package app;
+                import external.Missing;
+                import lib.Used;
+                public class Main {
+                    public Object run(Missing dependency) { return new Used().value(dependency); }
+                }
+                """);
+        Path used = source("vendor/lib/Used.java", """
+                package lib;
+                import external.Missing;
+                public class Used {
+                    private int shadowed;
+                    public int value(Missing dependency) { int shadowed = 1; return shadowed; }
+                    public int value(String unused) { return 2; }
+                    private void dead() {}
+                }
+                """);
+        Path other = source("vendor/lib/Other.java", """
+                package lib;
+                public class Other {
+                    public int value() { return 3; }
+                    private void dead() {}
+                }
+                """);
+        plan().apply();
+        String result = Files.readString(used);
+        assertTrue(result.contains("value(Missing dependency)"));
+        assertTrue(result.contains("value(String unused)"));
+        assertTrue(result.contains("private int shadowed"));
+        assertTrue(Files.readString(other).contains("int value()"));
+        assertFalse(result.contains("void dead()"));
+        assertFalse(Files.readString(other).contains("void dead()"));
+        assertTrue(plan().changes().isEmpty());
     }
 
     @Test
@@ -265,7 +303,7 @@ class SourcePrunerTest {
         plan().apply();
         assertFalse(Files.readString(used).contains("import lib.Dead"));
         assertTrue(Files.readString(used).contains("import static lib.Helpers.value"));
-        assertFalse(Files.readString(helpers).contains("value(String unused)"));
+        assertTrue(Files.readString(helpers).contains("value(String unused)"));
     }
 
     @Test
@@ -324,11 +362,11 @@ class SourcePrunerTest {
         source("src/app/Main.java", "package app; public class Main {}");
         Path broken = source("vendor/lib/Broken.java", """
                 package lib;
-                class Broken { Missing field; }
+                class Broken { void broken( { }
                 """);
         String original = Files.readString(broken);
         IOException error = assertThrows(IOException.class, this::plan);
-        assertTrue(error.getMessage().contains("Missing cannot be resolved"));
+        assertTrue(error.getMessage().contains("Syntax error"));
         assertEquals(original, Files.readString(broken));
     }
 
@@ -350,7 +388,7 @@ class SourcePrunerTest {
         source("vendor/lib/Dead.java", "package lib; class Dead {}");
         Path outside = Files.createDirectory(directory.resolve("not-source"));
         assertThrows(IOException.class, () -> new SourcePruner(List.of(directory.resolve("src")),
-                outside, List.of(), StandardCharsets.UTF_8, "21", List.of(), false));
+                outside, StandardCharsets.UTF_8, "21", List.of(), false));
         Files.createSymbolicLink(directory.resolve("vendor/link"), directory.resolve("src"));
         assertThrows(IOException.class, this::plan);
     }
