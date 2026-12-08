@@ -43,13 +43,6 @@ public class RemoveUnusedCodeMojo extends AbstractMojo {
 	@Parameter(property = "clean.sourceFolder", required = true)
 	private File sourceFolder;
 
-	/**
-	 * Retain unused fields whose initializers may have side effects or throw
-	 * exceptions.
-	 */
-	@Parameter(property = "clean.preserveFieldInitializers", defaultValue = "false")
-	private boolean preserveFieldInitializers;
-
 	/** Fully qualified types whose complete declarations must be retained. */
 	@Parameter
 	private final List<String> keepTypes = new ArrayList<>();
@@ -81,11 +74,7 @@ public class RemoveUnusedCodeMojo extends AbstractMojo {
 			getLog().info("Selected source location: " + target);
 			getLog().warn("Only Java references are considered. Manifest, extension, service and reflection "
 					+ "entry points must be listed in keepTypes.");
-			if (!preserveFieldInitializers) {
-				getLog().warn("Unused fields and their initializer calls will be removed, even if they have side "
-						+ "effects. Set clean.preserveFieldInitializers=true to retain potentially effectful initializers.");
-			}
-			SourcePruner pruner = new SourcePruner(environment, target, keepTypes, preserveFieldInitializers);
+			SourcePruner pruner = new SourcePruner(environment, target, keepTypes);
 			SourcePruner.Result result = pruner.prune();
 			for (String declaration : result.removedDeclarations()) {
 				getLog().info("Removed " + declaration);

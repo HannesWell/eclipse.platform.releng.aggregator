@@ -24,14 +24,11 @@ import org.eclipse.jdt.core.dom.ASTNode;
 import org.eclipse.jdt.core.dom.ASTVisitor;
 import org.eclipse.jdt.core.dom.AbstractTypeDeclaration;
 import org.eclipse.jdt.core.dom.AnnotationTypeMemberDeclaration;
-import org.eclipse.jdt.core.dom.ArrayCreation;
-import org.eclipse.jdt.core.dom.ArrayInitializer;
 import org.eclipse.jdt.core.dom.ClassInstanceCreation;
 import org.eclipse.jdt.core.dom.CompilationUnit;
 import org.eclipse.jdt.core.dom.ConstructorInvocation;
 import org.eclipse.jdt.core.dom.CreationReference;
 import org.eclipse.jdt.core.dom.EnumConstantDeclaration;
-import org.eclipse.jdt.core.dom.Expression;
 import org.eclipse.jdt.core.dom.FieldDeclaration;
 import org.eclipse.jdt.core.dom.IBinding;
 import org.eclipse.jdt.core.dom.IMethodBinding;
@@ -41,7 +38,6 @@ import org.eclipse.jdt.core.dom.ImportDeclaration;
 import org.eclipse.jdt.core.dom.Javadoc;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
 import org.eclipse.jdt.core.dom.Modifier;
-import org.eclipse.jdt.core.dom.NullLiteral;
 import org.eclipse.jdt.core.dom.SimpleName;
 import org.eclipse.jdt.core.dom.SuperConstructorInvocation;
 import org.eclipse.jdt.core.dom.VariableDeclarationFragment;
@@ -81,12 +77,11 @@ final class SourcePruner {
 	private final JavaSources sources;
 	private final Path target;
 	private final Set<String> keepTypes;
-	private final boolean preserveFieldInitializers;
 	private final Map<Path, CompilationUnit> units = new LinkedHashMap<>();
 	private final Map<ASTNode, Declaration> declarations = new IdentityHashMap<>();
 	private final Map<String, Declaration> bindings = new LinkedHashMap<>();
 
-	SourcePruner(ProjectEnvironment environment, Path target, List<String> keepTypes, boolean preserveFieldInitializers)
+	SourcePruner(ProjectEnvironment environment, Path target, List<String> keepTypes)
 			throws IOException {
 		sources = new JavaSources(environment, false);
 		this.target = target.toRealPath();
@@ -94,7 +89,6 @@ final class SourcePruner {
 			throw new IOException("Selected folder is not within a Tycho source root: " + target);
 		}
 		this.keepTypes = Set.copyOf(keepTypes);
-		this.preserveFieldInitializers = preserveFieldInitializers;
 	}
 
 	Result prune() throws IOException {
@@ -112,7 +106,7 @@ final class SourcePruner {
 			ASTRewrite rewrite = ASTRewrite.create(unit.getAST());
 			Set<ASTNode> dead = Collections.newSetFromMap(new IdentityHashMap<>());
 			declarations.values().stream().filter(d -> d.file.equals(file) && !live.contains(d))
-					.forEach(d -> dead.add(d.node));
+			.forEach(d -> dead.add(d.node));
 			for (Declaration declaration : bindings.values()) {
 				if (dead.contains(declaration.node)) {
 					removed.add(declaration.name());
@@ -208,10 +202,6 @@ final class SourcePruner {
 				for (Object modifier : parent.modifiers()) {
 					scan(declaration, (ASTNode) modifier);
 				}
-				if (preserveFieldInitializers && field.getInitializer() != null && owner != null
-						&& !isEffectFreeInitializer(field.getInitializer())) {
-					owner.dependencies.add(declaration);
-				}
 			}
 			if (owner != null && (declaration.node instanceof EnumConstantDeclaration
 					|| declaration.node instanceof AnnotationTypeMemberDeclaration)) {
@@ -268,20 +258,6 @@ final class SourcePruner {
 
 	private boolean isTarget(Path file) {
 		return file.startsWith(target);
-	}
-
-	private static boolean isEffectFreeInitializer(Expression expression) {
-		if (expression instanceof NullLiteral || expression.resolveConstantExpressionValue() != null) {
-			return true;
-		}
-		if (expression instanceof ArrayInitializer initializer) {
-			return initializer.expressions().stream()
-					.allMatch(element -> isEffectFreeInitializer((Expression) element));
-		}
-		if (expression instanceof ArrayCreation creation && creation.getInitializer() != null) {
-			return isEffectFreeInitializer(creation.getInitializer());
-		}
-		return false;
 	}
 
 	private boolean isKept(Declaration declaration) {
