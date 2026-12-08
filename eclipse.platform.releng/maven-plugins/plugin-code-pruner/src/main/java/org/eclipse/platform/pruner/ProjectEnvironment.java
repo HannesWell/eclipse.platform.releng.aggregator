@@ -5,33 +5,29 @@
 package org.eclipse.platform.pruner;
 
 import java.io.File;
-import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Properties;
 import java.util.Set;
-import java.util.jar.Manifest;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import org.apache.maven.artifact.Artifact;
 import org.apache.maven.plugin.MojoFailureException;
 import org.apache.maven.project.MavenProject;
+import org.eclipse.osgi.util.ManifestElement;
 import org.eclipse.tycho.ReactorProject;
 import org.eclipse.tycho.core.BundleProject;
 import org.eclipse.tycho.core.TychoProject;
+import org.eclipse.tycho.core.ee.ExecutionEnvironmentUtils;
 import org.eclipse.tycho.core.osgitools.DefaultReactorProject;
 import org.eclipse.tycho.core.osgitools.project.BuildOutputJar;
 import org.eclipse.tycho.core.osgitools.project.EclipsePluginProject;
+import org.osgi.framework.BundleException;
+import org.osgi.framework.Constants;
 
 record ProjectEnvironment(List<Path> roots, List<Path> classpath, Charset encoding, String sourceLevel) {
-	private static final Pattern EXECUTION_ENVIRONMENT = Pattern.compile("(?:JavaSE|J2SE)-((?:1\\.)?\\d+)");
-
 	static ProjectEnvironment create(MavenProject project, TychoProject tychoProject, String sourceLevel,
-			String encoding) throws MojoFailureException, IOException {
+			String encoding) throws MojoFailureException {
 
 		// @Mojo(
 		// name = "inspect-jars",
@@ -65,54 +61,37 @@ record ProjectEnvironment(List<Path> roots, List<Path> classpath, Charset encodi
 				.flatMap(entry -> entry.getLocations().stream()).map(File::toPath)
 				.filter(path -> !outputs.contains(path.toAbsolutePath().normalize())).distinct().toList();
 
-		String level = resolveSourceLevel(project.getBasedir().toPath(), sourceLevel,
-				plugin.getBuildProperties().getJavacSource());
+		String level = sourceLevel != null && !sourceLevel.isBlank() ? sourceLevel
+				: plugin.getBuildProperties().getJavacSource();
+		if (level == null || level.isBlank()) {
+			level = sourceLevelFromBree(
+					bundleProject.getManifestValue(Constants.BUNDLE_REQUIREDEXECUTIONENVIRONMENT, project));
+		}
+		if (level == null) {
+			level = Integer.toString(Runtime.version().feature());
+		}
 		Charset charset = encoding == null || encoding.isBlank() ? StandardCharsets.UTF_8 : Charset.forName(encoding);
 		return new ProjectEnvironment(roots, classpath, charset, level);
 	}
 
-	static String resolveSourceLevel(Path basedir, String configured, String tychoSource) throws IOException {
-		if (configured != null && !configured.isBlank()) {
-			return configured;
-		}
-		Path jdtSettings = basedir.resolve(".settings/org.eclipse.jdt.core.prefs");
-		if (Files.isRegularFile(jdtSettings)) {
-			Properties properties = new Properties();
-			try (var input = Files.newInputStream(jdtSettings)) {
-				properties.load(input);
-			}
-			String source = properties.getProperty("org.eclipse.jdt.core.compiler.source");
-			if (source != null && !source.isBlank()) {
-				return source;
-			}
-			String compliance = properties.getProperty("org.eclipse.jdt.core.compiler.compliance");
-			if (compliance != null && !compliance.isBlank()) {
-				return compliance;
-			}
-		}
-		if (tychoSource != null && !tychoSource.isBlank()) {
-			return tychoSource;
-		}
-		Path classpath = basedir.resolve(".classpath");
-		if (Files.isRegularFile(classpath)) {
-			Matcher matcher = EXECUTION_ENVIRONMENT.matcher(Files.readString(classpath));
-			if (matcher.find()) {
-				return matcher.group(1);
-			}
-		}
-		Path manifest = basedir.resolve("META-INF/MANIFEST.MF");
-		if (Files.isRegularFile(manifest)) {
-			try (var input = Files.newInputStream(manifest)) {
-				String requirement = new Manifest(input).getMainAttributes()
-						.getValue("Bundle-RequiredExecutionEnvironment");
-				if (requirement != null) {
-					Matcher matcher = EXECUTION_ENVIRONMENT.matcher(requirement);
-					if (matcher.find()) {
-						return matcher.group(1);
+	static String sourceLevelFromBree(String bree) throws MojoFailureException {
+		try {
+			ManifestElement[] environments = ManifestElement.parseHeader(Constants.BUNDLE_REQUIREDEXECUTIONENVIRONMENT,
+					bree);
+			if (environments != null) {
+				for (ManifestElement environment : environments) {
+					String name = environment.getValue();
+					if (name.startsWith("JavaSE-") || name.startsWith("J2SE-")) {
+						int version = ExecutionEnvironmentUtils.getVersion(name);
+						if (version > 0) {
+							return version <= 8 ? "1." + version : Integer.toString(version);
+						}
 					}
 				}
 			}
+		} catch (BundleException e) {
+			throw new MojoFailureException("Invalid Bundle-RequiredExecutionEnvironment: " + bree, e);
 		}
-		return Integer.toString(Runtime.version().feature());
+		return null;
 	}
 }
