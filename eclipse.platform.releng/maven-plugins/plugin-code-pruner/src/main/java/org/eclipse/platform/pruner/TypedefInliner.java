@@ -63,6 +63,7 @@ final class TypedefInliner {
 			}
 		});
 		Map<String, Alias> aliases = new LinkedHashMap<>();
+		Map<Path, Alias> superclasses = new LinkedHashMap<>();
 		List<String> renames = new ArrayList<>();
 		Set<Path> participating = new HashSet<>();
 		for (String name : requested) {
@@ -80,21 +81,22 @@ final class TypedefInliner {
 			if (!participating.add(subclass.file()) || !participating.add(superclass.file())) {
 				throw new IOException("Typedefs cannot share or overlap source classes: " + name);
 			}
-			aliases.put(baseBinding.getTypeDeclaration().getKey(), new Alias(subclass, superclass));
+			Alias alias = new Alias(subclass, superclass);
+			aliases.put(baseBinding.getTypeDeclaration().getKey(), alias);
+			superclasses.put(superclass.file(), alias);
 			renames.add(baseBinding.getQualifiedName() + " -> " + name);
 		}
 
 		Map<Path, String> changes = new LinkedHashMap<>();
 		for (Entry<Path, CompilationUnit> entry : units.entrySet()) {
 			Path file = entry.getKey();
-			if (aliases.values().stream().anyMatch(alias -> alias.subclass().file().equals(file))) {
+			Alias ownAlias = superclasses.get(file);
+			if (participating.contains(file) && ownAlias == null) {
 				continue;
 			}
 			CompilationUnit unit = entry.getValue();
 			ASTRewrite rewrite = ASTRewrite.create(unit.getAST());
 			boolean[] changed = { false };
-			Alias ownAlias = aliases.values().stream().filter(alias -> alias.superclass().file().equals(file))
-					.findFirst().orElse(null);
 			unit.accept(new ASTVisitor(true) {
 				@Override
 				public boolean visit(Javadoc node) {

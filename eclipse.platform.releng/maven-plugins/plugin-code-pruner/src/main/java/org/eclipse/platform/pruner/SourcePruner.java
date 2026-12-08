@@ -10,6 +10,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -51,7 +52,6 @@ final class SourcePruner {
 		final ASTNode node;
 		final IBinding binding;
 		final Path file;
-		final Set<Declaration> dependencies = new LinkedHashSet<>();
 
 		Declaration(ASTNode node, IBinding binding, Path file) {
 			this.node = node;
@@ -189,38 +189,26 @@ final class SourcePruner {
 	}
 
 	private Set<Declaration> reachableDeclarations() {
-		Set<Declaration> seeds = new LinkedHashSet<>();
+		ArrayDeque<Declaration> queue = new ArrayDeque<>();
+		Map<Declaration, List<Declaration>> structuralDependencies = new HashMap<>();
 		for (Declaration declaration : bindings.values()) {
 			Declaration owner = owner(declaration.node);
-			if (owner != null) {
-				declaration.dependencies.add(owner);
-			}
-			scan(declaration, declaration.node);
-			if (declaration.node instanceof VariableDeclarationFragment field) {
-				FieldDeclaration parent = (FieldDeclaration) field.getParent();
-				scan(declaration, parent.getType());
-				for (Object modifier : parent.modifiers()) {
-					scan(declaration, (ASTNode) modifier);
-				}
-			}
-			if (owner != null && (declaration.node instanceof EnumConstantDeclaration
-					|| declaration.node instanceof AnnotationTypeMemberDeclaration)) {
-				owner.dependencies.add(declaration);
-			}
+			boolean required = declaration.node instanceof EnumConstantDeclaration
+					|| declaration.node instanceof AnnotationTypeMemberDeclaration;
 			if (declaration.node instanceof MethodDeclaration method && owner != null) {
 				IMethodBinding binding = (IMethodBinding) declaration.binding;
-				List<IMethodBinding> overridden = overriddenMethods(binding);
-				overridden.stream().map(this::find).filter(Objects::nonNull).forEach(declaration.dependencies::add);
-				if (method.isConstructor() || Modifier.isAbstract(binding.getModifiers()) || !overridden.isEmpty()) {
-					owner.dependencies.add(declaration);
-				}
+				List<IMethodBinding> inherited = overriddenMethods(binding);
+				inherited.stream().map(this::find).filter(Objects::nonNull).forEach(base -> structuralDependencies
+						.computeIfAbsent(declaration, _ -> new ArrayList<>()).add(base));
+				required = method.isConstructor() || Modifier.isAbstract(binding.getModifiers()) || !inherited.isEmpty();
+			}
+			if (owner != null && required) {
+				structuralDependencies.computeIfAbsent(owner, _ -> new ArrayList<>()).add(declaration);
 			}
 			if (!isTarget(declaration.file) || isKept(declaration)) {
-				seeds.add(declaration);
+				queue.add(declaration);
 			}
 		}
-		// package-info annotations are executable metadata even though they do not
-		// declare a type.
 		for (CompilationUnit unit : units.values()) {
 			if (unit.types().isEmpty()) {
 				unit.accept(new ASTVisitor() {
@@ -228,7 +216,7 @@ final class SourcePruner {
 					public boolean visit(SimpleName name) {
 						Declaration dependency = find(name.resolveBinding());
 						if (dependency != null) {
-							seeds.add(dependency);
+							queue.add(dependency);
 						}
 						return true;
 					}
@@ -240,17 +228,29 @@ final class SourcePruner {
 				for (Object value : unit.imports()) {
 					Declaration dependency = find(((ImportDeclaration) value).resolveBinding());
 					if (dependency != null) {
-						seeds.add(dependency);
+						queue.add(dependency);
 					}
 				}
 			}
 		});
 		Set<Declaration> live = new LinkedHashSet<>();
-		ArrayDeque<Declaration> queue = new ArrayDeque<>(seeds);
 		while (!queue.isEmpty()) {
 			Declaration next = queue.removeFirst();
-			if (live.add(next)) {
-				queue.addAll(next.dependencies);
+			if (!live.add(next)) {
+				continue;
+			}
+			Declaration owner = owner(next.node);
+			if (owner != null) {
+				queue.add(owner);
+			}
+			queue.addAll(structuralDependencies.getOrDefault(next, List.of()));
+			scan(next, next.node, queue);
+			if (next.node instanceof VariableDeclarationFragment field) {
+				FieldDeclaration parent = (FieldDeclaration) field.getParent();
+				scan(next, parent.getType(), queue);
+				for (Object modifier : parent.modifiers()) {
+					scan(next, (ASTNode) modifier, queue);
+				}
 			}
 		}
 		return live;
@@ -279,7 +279,7 @@ final class SourcePruner {
 		return null;
 	}
 
-	private void scan(Declaration declaration, ASTNode subtree) {
+	private void scan(Declaration declaration, ASTNode subtree, ArrayDeque<Declaration> queue) {
 		subtree.accept(new ASTVisitor() {
 			@Override
 			public boolean preVisit2(ASTNode node) {
@@ -327,7 +327,7 @@ final class SourcePruner {
 			private void reference(IBinding binding) {
 				Declaration dependency = find(binding);
 				if (dependency != null) {
-					declaration.dependencies.add(dependency);
+					queue.add(dependency);
 				}
 			}
 		});
