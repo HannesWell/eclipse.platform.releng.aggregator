@@ -5,29 +5,30 @@
 package org.eclipse.platform.pruner;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Properties;
 import java.util.Set;
 
 import org.apache.maven.artifact.Artifact;
 import org.apache.maven.plugin.MojoFailureException;
 import org.apache.maven.project.MavenProject;
-import org.eclipse.osgi.util.ManifestElement;
+import org.eclipse.jdt.core.JavaCore;
 import org.eclipse.tycho.ReactorProject;
 import org.eclipse.tycho.core.BundleProject;
 import org.eclipse.tycho.core.TychoProject;
-import org.eclipse.tycho.core.ee.ExecutionEnvironmentUtils;
 import org.eclipse.tycho.core.osgitools.DefaultReactorProject;
 import org.eclipse.tycho.core.osgitools.project.BuildOutputJar;
 import org.eclipse.tycho.core.osgitools.project.EclipsePluginProject;
-import org.osgi.framework.BundleException;
-import org.osgi.framework.Constants;
 
 record ProjectEnvironment(List<Path> roots, List<Path> classpath, Charset encoding, String sourceLevel) {
 	static ProjectEnvironment create(MavenProject project, TychoProject tychoProject, String sourceLevel,
-			String encoding) throws MojoFailureException {
+			String encoding) throws MojoFailureException, IOException {
 
 		// @Mojo(
 		// name = "inspect-jars",
@@ -64,8 +65,7 @@ record ProjectEnvironment(List<Path> roots, List<Path> classpath, Charset encodi
 		String level = sourceLevel != null && !sourceLevel.isBlank() ? sourceLevel
 				: plugin.getBuildProperties().getJavacSource();
 		if (level == null || level.isBlank()) {
-			level = sourceLevelFromBree(
-					bundleProject.getManifestValue(Constants.BUNDLE_REQUIREDEXECUTIONENVIRONMENT, project));
+			level = sourceLevelFromJdt(project.getBasedir().toPath());
 		}
 		if (level == null) {
 			level = Integer.toString(Runtime.version().feature());
@@ -74,24 +74,16 @@ record ProjectEnvironment(List<Path> roots, List<Path> classpath, Charset encodi
 		return new ProjectEnvironment(roots, classpath, charset, level);
 	}
 
-	static String sourceLevelFromBree(String bree) throws MojoFailureException {
-		try {
-			ManifestElement[] environments = ManifestElement.parseHeader(Constants.BUNDLE_REQUIREDEXECUTIONENVIRONMENT,
-					bree);
-			if (environments != null) {
-				for (ManifestElement environment : environments) {
-					String name = environment.getValue();
-					if (name.startsWith("JavaSE-") || name.startsWith("J2SE-")) {
-						int version = ExecutionEnvironmentUtils.getVersion(name);
-						if (version > 0) {
-							return version <= 8 ? "1." + version : Integer.toString(version);
-						}
-					}
-				}
-			}
-		} catch (BundleException e) {
-			throw new MojoFailureException("Invalid Bundle-RequiredExecutionEnvironment: " + bree, e);
+	static String sourceLevelFromJdt(Path basedir) throws IOException {
+		Path settings = basedir.resolve(".settings/org.eclipse.jdt.core.prefs");
+		if (Files.notExists(settings)) {
+			return null;
 		}
-		return null;
+		Properties properties = new Properties();
+		try (InputStream input = Files.newInputStream(settings)) {
+			properties.load(input);
+		}
+		String level = properties.getProperty(JavaCore.COMPILER_SOURCE);
+		return level == null || level.isBlank() ? null : level;
 	}
 }
