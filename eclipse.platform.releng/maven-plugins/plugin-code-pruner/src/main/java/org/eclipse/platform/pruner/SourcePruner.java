@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Set;
 
@@ -85,8 +86,8 @@ final class SourcePruner {
 	private final Map<ASTNode, Declaration> declarations = new IdentityHashMap<>();
 	private final Map<String, Declaration> bindings = new LinkedHashMap<>();
 
-	SourcePruner(ProjectEnvironment environment, Path target, List<String> keepTypes,
-			boolean preserveFieldInitializers) throws IOException {
+	SourcePruner(ProjectEnvironment environment, Path target, List<String> keepTypes, boolean preserveFieldInitializers)
+			throws IOException {
 		sources = new JavaSources(environment, false);
 		this.target = target.toRealPath();
 		if (sources.roots.stream().noneMatch(this.target::startsWith)) {
@@ -102,7 +103,7 @@ final class SourcePruner {
 		Set<Declaration> live = reachableDeclarations();
 		Map<Path, String> changes = new LinkedHashMap<>();
 		List<String> removed = new ArrayList<>();
-		for (var entry : units.entrySet()) {
+		for (Entry<Path, CompilationUnit> entry : units.entrySet()) {
 			Path file = entry.getKey();
 			CompilationUnit unit = entry.getValue();
 			if (!isTarget(file)) {

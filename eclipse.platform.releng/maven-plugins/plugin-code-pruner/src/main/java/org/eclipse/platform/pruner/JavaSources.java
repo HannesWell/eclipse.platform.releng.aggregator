@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Map.Entry;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -86,7 +87,8 @@ final class JavaSources {
 					public void acceptAST(String sourceFilePath, CompilationUnit unit) {
 						for (IProblem problem : unit.getProblems()) {
 							if (problem.isError()) {
-								errors.add(sourceFilePath + ":" + problem.getSourceLineNumber() + ": " + problem.getMessage());
+								errors.add(sourceFilePath + ":" + problem.getSourceLineNumber() + ": "
+										+ problem.getMessage());
 							}
 						}
 						units.put(Path.of(sourceFilePath), unit);
@@ -109,7 +111,7 @@ final class JavaSources {
 	}
 
 	void apply(Map<Path, String> replacements) throws IOException {
-		for (var entry : replacements.entrySet()) {
+		for (Entry<Path, String> entry : replacements.entrySet()) {
 			if (entry.getValue() == null) {
 				Files.delete(entry.getKey());
 			} else {

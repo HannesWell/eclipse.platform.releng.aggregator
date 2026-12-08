@@ -5,6 +5,7 @@
 package org.eclipse.platform.pruner;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -31,7 +32,7 @@ public class InlineTypedefMojo extends AbstractMojo {
 
 	/** Fully qualified names of the typedef subclasses to inline. */
 	@Parameter(property = "clean.types", required = true)
-	private List<String> types = new ArrayList<>();
+	private final List<String> types = new ArrayList<>();
 
 	/** Java language level; defaults to Tycho's javacSource or the running JDK. */
 	@Parameter(property = "clean.sourceLevel")
@@ -48,17 +49,15 @@ public class InlineTypedefMojo extends AbstractMojo {
 		}
 		try {
 			ProjectEnvironment environment = ProjectEnvironment.create(project, tychoProject, sourceLevel, encoding);
-			getLog().warn("Inlining changes superclass names and removes typedef subclasses. References to the "
-					+ "superclasses are not updated, including references in this bundle.");
 			TypedefInliner.Result result = new TypedefInliner(environment, types).inline();
 			for (String change : result.renames()) {
 				getLog().info("Inlined " + change);
 			}
-			for (var file : result.changedFiles()) {
+			for (Path file : result.changedFiles()) {
 				getLog().info("Updated " + file);
 			}
-			getLog().info("Inlined: " + result.renames().size()
-					+ " typedefs in " + result.changedFiles().size() + " files.");
+			getLog().info(
+					"Inlined: " + result.renames().size() + " typedefs in " + result.changedFiles().size() + " files.");
 		} catch (IOException | IllegalArgumentException e) {
 			throw new MojoExecutionException("Cannot inline typedefs: " + e.getMessage(), e);
 		}

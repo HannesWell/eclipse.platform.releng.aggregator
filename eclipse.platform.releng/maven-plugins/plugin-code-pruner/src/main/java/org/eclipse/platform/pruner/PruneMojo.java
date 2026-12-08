@@ -33,7 +33,10 @@ public class PruneMojo extends AbstractMojo {
 	@Component(role = TychoProject.class, hint = "eclipse-plugin")
 	private TychoProject tychoProject;
 
-	/** Folder to modify, as a project-relative path or an absolute path within a source root. */
+	/**
+	 * Folder to modify, as a project-relative path or an absolute path within a
+	 * source root.
+	 */
 	@Parameter(property = "clean.sourceFolder", required = true)
 	private File sourceFolder;
 
@@ -81,8 +84,8 @@ public class PruneMojo extends AbstractMojo {
 			for (String declaration : result.removedDeclarations()) {
 				getLog().info("Removed " + declaration);
 			}
-			getLog().info("Pruned: " + result.removedDeclarations().size() + " declarations in "
-					+ result.changedFiles() + " files.");
+			getLog().info("Pruned: " + result.removedDeclarations().size() + " declarations in " + result.changedFiles()
+					+ " files.");
 		} catch (IOException | IllegalArgumentException e) {
 			throw new MojoExecutionException("Cannot prune plugin sources: " + e.getMessage(), e);
 		}

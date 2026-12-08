@@ -29,11 +29,14 @@ import org.eclipse.jdt.core.dom.Modifier;
 import org.eclipse.jdt.core.dom.SimpleName;
 import org.eclipse.jdt.core.dom.TypeDeclaration;
 import org.eclipse.jdt.core.dom.rewrite.ASTRewrite;
+import org.eclipse.jdt.core.dom.rewrite.ListRewrite;
 
 final class TypedefInliner {
-	record Result(List<String> renames, Set<Path> changedFiles) {}
+	record Result(List<String> renames, Set<Path> changedFiles) {
+	}
 
-	private record TypeSource(Path file, TypeDeclaration declaration) {}
+	private record TypeSource(Path file, TypeDeclaration declaration) {
+	}
 
 	private final JavaSources javaSources;
 	private final Set<String> requested;
@@ -50,13 +53,13 @@ final class TypedefInliner {
 	Result inline() throws IOException {
 		units.putAll(javaSources.parse());
 		Map<String, TypeSource> types = new LinkedHashMap<>();
-		for (var entry : units.entrySet()) {
-			for (Object item : entry.getValue().types()) {
+		units.forEach((file, unit) -> {
+			for (Object item : unit.types()) {
 				if (item instanceof TypeDeclaration type && type.resolveBinding() != null) {
-					types.put(type.resolveBinding().getQualifiedName(), new TypeSource(entry.getKey(), type));
+					types.put(type.resolveBinding().getQualifiedName(), new TypeSource(file, type));
 				}
 			}
-		}
+		});
 		Map<Path, String> changes = new LinkedHashMap<>();
 		List<String> renames = new ArrayList<>();
 		Set<Path> participating = new HashSet<>();
@@ -66,7 +69,8 @@ final class TypedefInliner {
 				throw new IOException("Typedef subclass not found: " + name);
 			}
 			ITypeBinding baseBinding = subclass.declaration().resolveBinding().getSuperclass();
-			TypeSource superclass = baseBinding == null ? null : types.get(baseBinding.getTypeDeclaration().getQualifiedName());
+			TypeSource superclass = baseBinding == null ? null
+					: types.get(baseBinding.getTypeDeclaration().getQualifiedName());
 			if (superclass == null) {
 				throw new IOException("Superclass must be a source class in this plugin: " + name);
 			}
@@ -87,8 +91,9 @@ final class TypedefInliner {
 				}
 			}
 			Javadoc doc = subclass.declaration().getJavadoc();
-			String text = doc == null ? null : javaSources.sources.get(child)
-					.substring(doc.getStartPosition(), doc.getStartPosition() + doc.getLength());
+			String text = doc == null ? null
+					: javaSources.sources.get(child).substring(doc.getStartPosition(),
+							doc.getStartPosition() + doc.getLength());
 			rewrite.set(base, TypeDeclaration.JAVADOC_PROPERTY,
 					text == null ? null : rewrite.createStringPlaceholder(text, ASTNode.JAVADOC), null);
 			if (doc != null) {
@@ -113,7 +118,7 @@ final class TypedefInliner {
 				IBinding binding = name.resolveBinding();
 				ITypeBinding type = binding instanceof ITypeBinding t ? t
 						: binding instanceof IMethodBinding method ? method.getDeclaringClass()
-						: binding instanceof IVariableBinding variable ? variable.getDeclaringClass() : null;
+								: binding instanceof IVariableBinding variable ? variable.getDeclaringClass() : null;
 				if (type != null) {
 					type = type.getTypeDeclaration();
 					owners.add(type.getQualifiedName());
@@ -128,12 +133,11 @@ final class TypedefInliner {
 		for (Object item : destination.imports()) {
 			existing.add(item.toString());
 		}
-		var imports = rewrite.getListRewrite(destination, CompilationUnit.IMPORTS_PROPERTY);
+		ListRewrite imports = rewrite.getListRewrite(destination, CompilationUnit.IMPORTS_PROPERTY);
 		for (Object item : units.get(subclass.file()).imports()) {
 			ImportDeclaration declaration = (ImportDeclaration) item;
 			String name = declaration.getName().getFullyQualifiedName();
-			boolean used = declaration.isOnDemand()
-					? (declaration.isStatic() ? owners : packages).contains(name)
+			boolean used = declaration.isOnDemand() ? (declaration.isStatic() ? owners : packages).contains(name)
 					: names.contains(name.substring(name.lastIndexOf('.') + 1));
 			if (used && existing.add(declaration.toString())) {
 				imports.insertLast(ASTNode.copySubtree(destination.getAST(), declaration), null);
@@ -148,20 +152,21 @@ final class TypedefInliner {
 		if (sub.isInterface() || base.isInterface() || sub.getSuperclassType() == null
 				|| sub.getSuperclassType().isParameterizedType() || !sub.superInterfaceTypes().isEmpty()
 				|| !sub.typeParameters().isEmpty() || !base.typeParameters().isEmpty()
-				|| !sub.modifiers().stream().allMatch(item -> item instanceof Modifier)
+				|| !sub.modifiers().stream().allMatch(Modifier.class::isInstance)
 				|| sub.getModifiers() != base.getModifiers()
 				|| !sub.resolveBinding().getPackage().getName().equals(base.resolveBinding().getPackage().getName())
 				|| units.get(child.file()).types().size() != 1 || units.get(parent.file()).types().size() != 1
 				|| !child.file().getFileName().toString().equals(sub.getName().getIdentifier() + ".java")
 				|| !parent.file().getFileName().toString().equals(base.getName().getIdentifier() + ".java")) {
 			throw new IOException("Typedef and superclass must be standalone top-level non-generic classes in the "
-					+ "same package with matching modifiers; subclass annotations and interfaces are unsupported: " + name);
+					+ "same package with matching modifiers; subclass annotations and interfaces are unsupported: "
+					+ name);
 		}
 		for (Object member : sub.bodyDeclarations()) {
 			if (!(member instanceof MethodDeclaration constructor) || !constructor.isConstructor()
 					|| !constructor.parameters().isEmpty() || !constructor.thrownExceptionTypes().isEmpty()
 					|| !constructor.typeParameters().isEmpty()
-					|| !constructor.modifiers().stream().allMatch(item -> item instanceof Modifier)
+					|| !constructor.modifiers().stream().allMatch(Modifier.class::isInstance)
 					|| constructor.getBody() == null || !constructor.getBody().statements().isEmpty()) {
 				throw new IOException("Typedef subclass contains behavior that cannot be discarded: " + name);
 			}
