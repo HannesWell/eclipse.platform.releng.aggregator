@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Map.Entry;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -48,9 +49,6 @@ final class TypedefInliner {
 
 	TypedefInliner(ProjectEnvironment environment, List<String> types) throws IOException {
 		requested = new LinkedHashSet<>(types);
-		if (requested.size() != types.size() || requested.stream().anyMatch(name -> name == null || name.isBlank())) {
-			throw new IllegalArgumentException("Typedef names must be nonempty and unique.");
-		}
 		javaSources = new JavaSources(environment, true);
 	}
 
@@ -87,7 +85,7 @@ final class TypedefInliner {
 		}
 
 		Map<Path, String> changes = new LinkedHashMap<>();
-		for (var entry : units.entrySet()) {
+		for (Entry<Path, CompilationUnit> entry : units.entrySet()) {
 			Path file = entry.getKey();
 			if (aliases.values().stream().anyMatch(alias -> alias.subclass().file().equals(file))) {
 				continue;
@@ -95,8 +93,8 @@ final class TypedefInliner {
 			CompilationUnit unit = entry.getValue();
 			ASTRewrite rewrite = ASTRewrite.create(unit.getAST());
 			boolean[] changed = { false };
-			Alias ownAlias = aliases.values().stream()
-					.filter(alias -> alias.superclass().file().equals(file)).findFirst().orElse(null);
+			Alias ownAlias = aliases.values().stream().filter(alias -> alias.superclass().file().equals(file))
+					.findFirst().orElse(null);
 			unit.accept(new ASTVisitor(true) {
 				@Override
 				public boolean visit(Javadoc node) {
@@ -136,10 +134,12 @@ final class TypedefInliner {
 	private static String replacement(SimpleName node, Map<String, Alias> aliases) {
 		IBinding binding = node.resolveBinding();
 		ITypeBinding type = binding instanceof ITypeBinding t ? t
-				: binding instanceof IMethodBinding method && method.isConstructor() ? method.getDeclaringClass() : null;
+				: binding instanceof IMethodBinding method && method.isConstructor() ? method.getDeclaringClass()
+						: null;
 		Alias alias = type == null ? null : aliases.get(type.getTypeDeclaration().getKey());
 		return alias != null && node.getIdentifier().equals(alias.superclass().declaration().getName().getIdentifier())
-				? alias.subclass().declaration().getName().getIdentifier() : null;
+				? alias.subclass().declaration().getName().getIdentifier()
+						: null;
 	}
 
 	private String rewriteText(Path file, ASTNode root, Map<String, Alias> aliases) {
@@ -153,8 +153,8 @@ final class TypedefInliner {
 				return true;
 			}
 		});
-		StringBuilder text = new StringBuilder(javaSources.sources.get(file)
-				.substring(root.getStartPosition(), root.getStartPosition() + root.getLength()));
+		StringBuilder text = new StringBuilder(javaSources.sources.get(file).substring(root.getStartPosition(),
+				root.getStartPosition() + root.getLength()));
 		names.sort(Comparator.comparingInt(ASTNode::getStartPosition).reversed());
 		for (SimpleName name : names) {
 			int start = name.getStartPosition() - root.getStartPosition();

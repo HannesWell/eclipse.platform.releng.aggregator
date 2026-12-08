@@ -13,9 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Properties;
-import java.util.Set;
 
-import org.apache.maven.artifact.Artifact;
 import org.apache.maven.plugin.MojoFailureException;
 import org.apache.maven.project.MavenProject;
 import org.eclipse.jdt.core.JavaCore;
@@ -29,17 +27,6 @@ import org.eclipse.tycho.core.osgitools.project.EclipsePluginProject;
 record ProjectEnvironment(List<Path> roots, List<Path> classpath, Charset encoding, String sourceLevel) {
 	static ProjectEnvironment create(MavenProject project, TychoProject tychoProject, String sourceLevel,
 			String encoding) throws MojoFailureException, IOException {
-
-		// @Mojo(
-		// name = "inspect-jars",
-		// defaultPhase = LifecyclePhase.PROCESS_CLASSES,
-		// requiresDependencyResolution = ResolutionScope.COMPILE_PLUS_RUNTIME
-		// )
-
-		Set<Artifact> artifacts = project.getArtifacts();
-		List<File> dependencyJars = artifacts.stream().map(Artifact::getFile)
-				.filter(file -> file != null && file.getName().endsWith(".jar")).toList();
-		// todo: use that?
 
 		if (!"eclipse-plugin".equals(project.getPackaging())) {
 			throw new MojoFailureException("The goal requires eclipse-plugin packaging.");

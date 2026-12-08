@@ -18,7 +18,6 @@ import org.apache.maven.plugins.annotations.Component;
 import org.apache.maven.plugins.annotations.LifecyclePhase;
 import org.apache.maven.plugins.annotations.Mojo;
 import org.apache.maven.plugins.annotations.Parameter;
-import org.apache.maven.plugins.annotations.ResolutionScope;
 import org.apache.maven.project.MavenProject;
 import org.eclipse.tycho.core.TychoProject;
 
@@ -26,9 +25,7 @@ import org.eclipse.tycho.core.TychoProject;
  * Prunes declarations not reachable from Java sources outside the selected
  * folder.
  */
-@Mojo(name = "remove-unused-code", //
-defaultPhase = LifecyclePhase.PROCESS_SOURCES, //
-requiresDependencyResolution = ResolutionScope.COMPILE_PLUS_RUNTIME)
+@Mojo(name = "remove-unused-code", defaultPhase = LifecyclePhase.PROCESS_SOURCES)
 public class RemoveUnusedCodeMojo extends AbstractMojo {
 	@Parameter(defaultValue = "${project}", readonly = true, required = true)
 	private MavenProject project;
@@ -54,7 +51,10 @@ public class RemoveUnusedCodeMojo extends AbstractMojo {
 	@Parameter
 	private final List<String> keepTypes = new ArrayList<>();
 
-	/** Java source level; defaults to Tycho's javacSource, JDT project settings, or the running JDK. */
+	/**
+	 * Java source level; defaults to Tycho's javacSource, JDT project settings, or
+	 * the running JDK.
+	 */
 	@Parameter(property = "clean.sourceLevel")
 	private String sourceLevel;
 

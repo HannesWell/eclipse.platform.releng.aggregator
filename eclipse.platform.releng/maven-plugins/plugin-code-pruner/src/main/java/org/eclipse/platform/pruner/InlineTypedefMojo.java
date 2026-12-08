@@ -35,7 +35,10 @@ public class InlineTypedefMojo extends AbstractMojo {
 	@Parameter(property = "clean.types", required = true)
 	private final List<String> types = new ArrayList<>();
 
-	/** Java source level; defaults to Tycho's javacSource, JDT project settings, or the running JDK. */
+	/**
+	 * Java source level; defaults to Tycho's javacSource, JDT project settings, or
+	 * the running JDK.
+	 */
 	@Parameter(property = "clean.sourceLevel")
 	private String sourceLevel;
 
@@ -50,9 +53,8 @@ public class InlineTypedefMojo extends AbstractMojo {
 		}
 		try {
 			ProjectEnvironment environment = ProjectEnvironment.create(project, tychoProject, sourceLevel, encoding);
-			getLog().warn("References outside this plugin's Java source roots, including metadata and reflection, "
-					+ "are not updated.");
-			TypedefInliner.Result result = new TypedefInliner(environment, types).inline();
+			List<String> uniqueTypes = types.stream().filter(t -> !t.isBlank()).distinct().toList();
+			TypedefInliner.Result result = new TypedefInliner(environment, uniqueTypes).inline();
 			for (String change : result.renames()) {
 				getLog().info("Inlined " + change);
 			}
