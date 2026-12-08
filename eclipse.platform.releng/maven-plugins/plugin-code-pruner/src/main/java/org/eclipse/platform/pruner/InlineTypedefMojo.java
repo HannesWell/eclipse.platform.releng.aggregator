@@ -34,7 +34,7 @@ public class InlineTypedefMojo extends AbstractMojo {
 	@Parameter(property = "clean.types", required = true)
 	private final List<String> types = new ArrayList<>();
 
-	/** Java language level; defaults to Tycho's javacSource or the running JDK. */
+	/** Java source level; defaults to project compiler settings and execution environment. */
 	@Parameter(property = "clean.sourceLevel")
 	private String sourceLevel;
 

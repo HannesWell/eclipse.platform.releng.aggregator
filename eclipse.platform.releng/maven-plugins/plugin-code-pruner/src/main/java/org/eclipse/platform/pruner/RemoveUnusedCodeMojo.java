@@ -54,7 +54,7 @@ public class RemoveUnusedCodeMojo extends AbstractMojo {
 	@Parameter
 	private final List<String> keepTypes = new ArrayList<>();
 
-	/** Java language level; defaults to Tycho's javacSource or the running JDK. */
+	/** Java source level; defaults to project compiler settings and execution environment. */
 	@Parameter(property = "clean.sourceLevel")
 	private String sourceLevel;
 
