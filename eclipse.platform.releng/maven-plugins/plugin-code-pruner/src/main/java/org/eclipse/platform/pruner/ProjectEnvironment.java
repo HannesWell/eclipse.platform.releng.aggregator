@@ -9,7 +9,9 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 
+import org.apache.maven.artifact.Artifact;
 import org.apache.maven.plugin.MojoFailureException;
 import org.apache.maven.project.MavenProject;
 import org.eclipse.tycho.ReactorProject;
@@ -22,6 +24,18 @@ import org.eclipse.tycho.core.osgitools.project.EclipsePluginProject;
 record ProjectEnvironment(List<Path> roots, List<Path> classpath, Charset encoding, String sourceLevel) {
 	static ProjectEnvironment create(MavenProject project, TychoProject tychoProject, String sourceLevel,
 			String encoding) throws MojoFailureException {
+
+		// @Mojo(
+		// name = "inspect-jars",
+		// defaultPhase = LifecyclePhase.PROCESS_CLASSES,
+		// requiresDependencyResolution = ResolutionScope.COMPILE_PLUS_RUNTIME
+		// )
+
+		Set<Artifact> artifacts = project.getArtifacts();
+		List<File> dependencyJars = artifacts.stream().map(Artifact::getFile)
+				.filter(file -> file != null && file.getName().endsWith(".jar")).toList();
+		// todo: use that?
+
 		if (!"eclipse-plugin".equals(project.getPackaging())) {
 			throw new MojoFailureException("The goal requires eclipse-plugin packaging.");
 		}
@@ -42,6 +56,7 @@ record ProjectEnvironment(List<Path> roots, List<Path> classpath, Charset encodi
 				.filter(entry -> entry.getMavenProject() == null || !entry.getMavenProject().sameProject(reactor))
 				.flatMap(entry -> entry.getLocations().stream()).map(File::toPath)
 				.filter(path -> !outputs.contains(path.toAbsolutePath().normalize())).distinct().toList();
+
 		String level = sourceLevel != null ? sourceLevel : plugin.getBuildProperties().getJavacSource();
 		if (level == null || level.isBlank()) {
 			level = Integer.toString(Runtime.version().feature());
