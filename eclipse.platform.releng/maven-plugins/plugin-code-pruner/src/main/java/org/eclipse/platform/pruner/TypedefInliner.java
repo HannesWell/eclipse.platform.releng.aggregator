@@ -7,6 +7,7 @@ package org.eclipse.platform.pruner;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -38,6 +39,9 @@ final class TypedefInliner {
 	private record TypeSource(Path file, TypeDeclaration declaration) {
 	}
 
+	private record Alias(TypeSource subclass, TypeSource superclass) {
+	}
+
 	private final JavaSources javaSources;
 	private final Set<String> requested;
 	private final Map<Path, CompilationUnit> units = new LinkedHashMap<>();
@@ -60,7 +64,7 @@ final class TypedefInliner {
 				}
 			}
 		});
-		Map<Path, String> changes = new LinkedHashMap<>();
+		Map<String, Alias> aliases = new LinkedHashMap<>();
 		List<String> renames = new ArrayList<>();
 		Set<Path> participating = new HashSet<>();
 		for (String name : requested) {
@@ -78,36 +82,89 @@ final class TypedefInliner {
 			if (!participating.add(subclass.file()) || !participating.add(superclass.file())) {
 				throw new IOException("Typedefs cannot share or overlap source classes: " + name);
 			}
-			Path parent = superclass.file();
-			Path child = subclass.file();
-			CompilationUnit unit = units.get(parent);
-			ASTRewrite rewrite = ASTRewrite.create(unit.getAST());
-			TypeDeclaration base = superclass.declaration();
-			String simpleName = subclass.declaration().getName().getIdentifier();
-			rewrite.replace(base.getName(), unit.getAST().newSimpleName(simpleName), null);
-			for (MethodDeclaration method : base.getMethods()) {
-				if (method.isConstructor()) {
-					rewrite.replace(method.getName(), unit.getAST().newSimpleName(simpleName), null);
-				}
-			}
-			Javadoc doc = subclass.declaration().getJavadoc();
-			String text = doc == null ? null
-					: javaSources.sources.get(child).substring(doc.getStartPosition(),
-							doc.getStartPosition() + doc.getLength());
-			rewrite.set(base, TypeDeclaration.JAVADOC_PROPERTY,
-					text == null ? null : rewrite.createStringPlaceholder(text, ASTNode.JAVADOC), null);
-			if (doc != null) {
-				copyDocumentationImports(subclass, unit, rewrite);
-			}
-			changes.put(child, javaSources.rewrite(parent, rewrite));
-			changes.put(parent, null);
+			aliases.put(baseBinding.getTypeDeclaration().getKey(), new Alias(subclass, superclass));
 			renames.add(baseBinding.getQualifiedName() + " -> " + name);
+		}
+
+		Map<Path, String> changes = new LinkedHashMap<>();
+		for (var entry : units.entrySet()) {
+			Path file = entry.getKey();
+			if (aliases.values().stream().anyMatch(alias -> alias.subclass().file().equals(file))) {
+				continue;
+			}
+			CompilationUnit unit = entry.getValue();
+			ASTRewrite rewrite = ASTRewrite.create(unit.getAST());
+			boolean[] changed = { false };
+			Alias ownAlias = aliases.values().stream()
+					.filter(alias -> alias.superclass().file().equals(file)).findFirst().orElse(null);
+			unit.accept(new ASTVisitor(true) {
+				@Override
+				public boolean visit(Javadoc node) {
+					return ownAlias == null || node.getParent() != ownAlias.superclass().declaration();
+				}
+
+				@Override
+				public boolean visit(SimpleName node) {
+					String replacement = replacement(node, aliases);
+					if (replacement != null) {
+						rewrite.replace(node, unit.getAST().newSimpleName(replacement), null);
+						changed[0] = true;
+					}
+					return true;
+				}
+			});
+			if (ownAlias != null) {
+				TypeSource subclass = ownAlias.subclass();
+				TypeDeclaration base = ownAlias.superclass().declaration();
+				Javadoc doc = subclass.declaration().getJavadoc();
+				String text = doc == null ? null : rewriteText(subclass.file(), doc, aliases);
+				rewrite.set(base, TypeDeclaration.JAVADOC_PROPERTY,
+						text == null ? null : rewrite.createStringPlaceholder(text, ASTNode.JAVADOC), null);
+				if (doc != null) {
+					copyDocumentationImports(subclass, file, unit, rewrite, aliases);
+				}
+				changes.put(subclass.file(), javaSources.rewrite(file, rewrite));
+				changes.put(file, null);
+			} else if (changed[0]) {
+				changes.put(file, javaSources.rewrite(file, rewrite));
+			}
 		}
 		javaSources.apply(changes);
 		return new Result(List.copyOf(renames), Set.copyOf(changes.keySet()));
 	}
 
-	private void copyDocumentationImports(TypeSource subclass, CompilationUnit destination, ASTRewrite rewrite) {
+	private static String replacement(SimpleName node, Map<String, Alias> aliases) {
+		IBinding binding = node.resolveBinding();
+		ITypeBinding type = binding instanceof ITypeBinding t ? t
+				: binding instanceof IMethodBinding method && method.isConstructor() ? method.getDeclaringClass() : null;
+		Alias alias = type == null ? null : aliases.get(type.getTypeDeclaration().getKey());
+		return alias != null && node.getIdentifier().equals(alias.superclass().declaration().getName().getIdentifier())
+				? alias.subclass().declaration().getName().getIdentifier() : null;
+	}
+
+	private String rewriteText(Path file, ASTNode root, Map<String, Alias> aliases) {
+		List<SimpleName> names = new ArrayList<>();
+		root.accept(new ASTVisitor(true) {
+			@Override
+			public boolean visit(SimpleName node) {
+				if (replacement(node, aliases) != null) {
+					names.add(node);
+				}
+				return true;
+			}
+		});
+		StringBuilder text = new StringBuilder(javaSources.sources.get(file)
+				.substring(root.getStartPosition(), root.getStartPosition() + root.getLength()));
+		names.sort(Comparator.comparingInt(ASTNode::getStartPosition).reversed());
+		for (SimpleName name : names) {
+			int start = name.getStartPosition() - root.getStartPosition();
+			text.replace(start, start + name.getLength(), replacement(name, aliases));
+		}
+		return text.toString();
+	}
+
+	private void copyDocumentationImports(TypeSource subclass, Path destinationFile, CompilationUnit destination,
+			ASTRewrite rewrite, Map<String, Alias> aliases) {
 		Set<String> names = new HashSet<>();
 		Set<String> packages = new HashSet<>();
 		Set<String> owners = new HashSet<>();
@@ -131,7 +188,7 @@ final class TypedefInliner {
 		});
 		Set<String> existing = new HashSet<>();
 		for (Object item : destination.imports()) {
-			existing.add(item.toString());
+			existing.add(rewriteText(destinationFile, (ImportDeclaration) item, aliases).trim());
 		}
 		ListRewrite imports = rewrite.getListRewrite(destination, CompilationUnit.IMPORTS_PROPERTY);
 		for (Object item : units.get(subclass.file()).imports()) {
@@ -139,8 +196,9 @@ final class TypedefInliner {
 			String name = declaration.getName().getFullyQualifiedName();
 			boolean used = declaration.isOnDemand() ? (declaration.isStatic() ? owners : packages).contains(name)
 					: names.contains(name.substring(name.lastIndexOf('.') + 1));
-			if (used && existing.add(declaration.toString())) {
-				imports.insertLast(ASTNode.copySubtree(destination.getAST(), declaration), null);
+			String text = rewriteText(subclass.file(), declaration, aliases);
+			if (used && existing.add(text.trim())) {
+				imports.insertLast(rewrite.createStringPlaceholder(text, ASTNode.IMPORT_DECLARATION), null);
 			}
 		}
 	}

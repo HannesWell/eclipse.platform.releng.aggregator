@@ -20,7 +20,8 @@ import org.apache.maven.project.MavenProject;
 import org.eclipse.tycho.core.TychoProject;
 
 /**
- * Replaces specified typedef subclasses with their renamed source superclasses.
+ * Replaces specified typedef subclasses with their renamed source superclasses
+ * and updates Java references in the plugin's source roots.
  */
 @Mojo(name = "inline-typedefs", defaultPhase = LifecyclePhase.PROCESS_SOURCES)
 public class InlineTypedefMojo extends AbstractMojo {
@@ -49,6 +50,8 @@ public class InlineTypedefMojo extends AbstractMojo {
 		}
 		try {
 			ProjectEnvironment environment = ProjectEnvironment.create(project, tychoProject, sourceLevel, encoding);
+			getLog().warn("References outside this plugin's Java source roots, including metadata and reflection, "
+					+ "are not updated.");
 			TypedefInliner.Result result = new TypedefInliner(environment, types).inline();
 			for (String change : result.renames()) {
 				getLog().info("Inlined " + change);
