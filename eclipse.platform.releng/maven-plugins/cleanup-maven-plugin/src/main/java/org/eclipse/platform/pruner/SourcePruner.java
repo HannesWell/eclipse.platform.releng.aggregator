@@ -85,7 +85,7 @@ final class SourcePruner {
 			throws IOException {
 		sources = new JavaSources(environment, false);
 		this.target = target.toRealPath();
-		if (sources.roots.stream().noneMatch(this.target::startsWith)) {
+		if (sources.sourceFolders.stream().noneMatch(this.target::startsWith)) {
 			throw new IOException("Selected folder is not within a Tycho source root: " + target);
 		}
 		this.keepTypes = Set.copyOf(keepTypes);

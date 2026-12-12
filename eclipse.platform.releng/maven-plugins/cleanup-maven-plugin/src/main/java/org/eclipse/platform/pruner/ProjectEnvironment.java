@@ -24,7 +24,7 @@ import org.eclipse.tycho.core.osgitools.DefaultReactorProject;
 import org.eclipse.tycho.core.osgitools.project.BuildOutputJar;
 import org.eclipse.tycho.core.osgitools.project.EclipsePluginProject;
 
-record ProjectEnvironment(List<Path> roots, List<Path> classpath, Charset encoding, String sourceLevel) {
+record ProjectEnvironment(List<Path> sourceFolders, List<Path> classpath, Charset encoding, String sourceLevel) {
 	static ProjectEnvironment create(MavenProject project, TychoProject tychoProject, String sourceLevel,
 			String encoding) throws MojoFailureException, IOException {
 
@@ -40,7 +40,7 @@ record ProjectEnvironment(List<Path> roots, List<Path> classpath, Charset encodi
 				|| plugin.getOutputJars().stream().anyMatch(jar -> !jar.getFilesToExclude().isEmpty())) {
 			throw new MojoFailureException("Source exclusions are not supported.");
 		}
-		List<Path> roots = plugin.getOutputJars().stream().flatMap(jar -> jar.getSourceFolders().stream())
+		List<Path> sourceFolders = plugin.getOutputJars().stream().flatMap(jar -> jar.getSourceFolders().stream())
 				.map(File::toPath).distinct().toList();
 		List<Path> outputs = plugin.getOutputJars().stream().map(BuildOutputJar::getOutputDirectory).map(File::toPath)
 				.map(path -> path.toAbsolutePath().normalize()).toList();
@@ -58,7 +58,7 @@ record ProjectEnvironment(List<Path> roots, List<Path> classpath, Charset encodi
 			level = Integer.toString(Runtime.version().feature());
 		}
 		Charset charset = encoding == null || encoding.isBlank() ? StandardCharsets.UTF_8 : Charset.forName(encoding);
-		return new ProjectEnvironment(roots, classpath, charset, level);
+		return new ProjectEnvironment(sourceFolders, classpath, charset, level);
 	}
 
 	static String sourceLevelFromJdt(Path basedir) throws IOException {

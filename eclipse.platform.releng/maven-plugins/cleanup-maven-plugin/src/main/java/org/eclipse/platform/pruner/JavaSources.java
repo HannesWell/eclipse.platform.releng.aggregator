@@ -29,7 +29,7 @@ import org.eclipse.jface.text.Document;
 import org.eclipse.text.edits.MalformedTreeException;
 
 final class JavaSources {
-	final List<Path> roots;
+	final List<Path> sourceFolders;
 	final Map<Path, String> sources = new LinkedHashMap<>();
 
 	private final ProjectEnvironment environment;
@@ -39,28 +39,22 @@ final class JavaSources {
 		this.environment = environment;
 		if (!JavaCore.getAllVersions().contains(environment.sourceLevel())) {
 			throw new IllegalArgumentException("JDT does not support Java source level " + environment.sourceLevel()
-					+ "; configure clean.sourceLevel explicitly.");
+			+ "; configure clean.sourceLevel explicitly.");
 		}
 		JavaCore.setComplianceOptions(environment.sourceLevel(), options);
 		options.put(JavaCore.COMPILER_DOC_COMMENT_SUPPORT, documentation ? JavaCore.ENABLED : JavaCore.DISABLED);
 		Set<Path> normalized = new LinkedHashSet<>();
-		for (Path root : environment.roots()) {
-			if (Files.isSymbolicLink(root) || !Files.isDirectory(root)) {
-				throw new IOException("Source root must be an existing non-symlink directory: " + root);
-			}
-			normalized.add(root.toRealPath());
+		for (Path sourceFolder : environment.sourceFolders()) {
+			normalized.add(sourceFolder.toRealPath());
 		}
-		roots = List.copyOf(normalized);
-		for (Path root : roots) {
-			if (roots.stream().anyMatch(other -> !other.equals(root) && root.startsWith(other))) {
-				throw new IOException("Overlapping source roots are not supported: " + root);
+		sourceFolders = List.copyOf(normalized);
+		for (Path sourceFolder : sourceFolders) {
+			if (sourceFolders.stream().anyMatch(other -> !other.equals(sourceFolder) && sourceFolder.startsWith(other))) {
+				throw new IOException("Overlapping source roots are not supported: " + sourceFolder);
 			}
-			try (Stream<Path> files = Files.walk(root)) {
+			try (Stream<Path> files = Files.walk(sourceFolder)) {
 				for (Path file : files.sorted().toList()) {
-					if (Files.isSymbolicLink(file)) {
-						throw new IOException("Symbolic links in source roots are not supported: " + file);
-					}
-					if (Files.isRegularFile(file) && file.toString().endsWith(".java")) {
+					if (file.toString().endsWith(".java") && Files.isRegularFile(file)) {
 						sources.put(file, Files.readString(file, environment.encoding()));
 					}
 				}
@@ -77,23 +71,23 @@ final class JavaSources {
 		parser.setResolveBindings(true);
 		parser.setCompilerOptions(options);
 		parser.setEnvironment(environment.classpath().stream().map(Path::toString).toArray(String[]::new),
-				roots.stream().map(Path::toString).toArray(String[]::new),
-				roots.stream().map(_ -> environment.encoding().name()).toArray(String[]::new), true);
+				sourceFolders.stream().map(Path::toString).toArray(String[]::new),
+				sourceFolders.stream().map(_ -> environment.encoding().name()).toArray(String[]::new), true);
 		List<String> errors = new ArrayList<>();
 		parser.createASTs(sources.keySet().stream().map(Path::toString).toArray(String[]::new),
 				sources.keySet().stream().map(_ -> environment.encoding().name()).toArray(String[]::new), new String[0],
 				new FileASTRequestor() {
-					@Override
-					public void acceptAST(String sourceFilePath, CompilationUnit unit) {
-						for (IProblem problem : unit.getProblems()) {
-							if (problem.isError()) {
-								errors.add(sourceFilePath + ":" + problem.getSourceLineNumber() + ": "
-										+ problem.getMessage());
-							}
-						}
-						units.put(Path.of(sourceFilePath), unit);
+			@Override
+			public void acceptAST(String sourceFilePath, CompilationUnit unit) {
+				for (IProblem problem : unit.getProblems()) {
+					if (problem.isError()) {
+						errors.add(sourceFilePath + ":" + problem.getSourceLineNumber() + ": "
+								+ problem.getMessage());
 					}
-				}, null);
+				}
+				units.put(Path.of(sourceFilePath), unit);
+			}
+		}, null);
 		if (!errors.isEmpty()) {
 			throw new IOException("Source analysis failed; no sources were modified:\n" + String.join("\n", errors));
 		}
