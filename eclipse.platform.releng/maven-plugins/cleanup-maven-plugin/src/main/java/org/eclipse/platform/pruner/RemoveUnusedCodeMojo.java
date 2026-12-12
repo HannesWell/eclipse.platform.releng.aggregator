@@ -1,0 +1,90 @@
+/*
+ * Copyright (c) 2026 Eclipse contributors.
+ * SPDX-License-Identifier: EPL-2.0
+ */
+package org.eclipse.platform.pruner;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.apache.maven.artifact.DependencyResolutionRequiredException;
+import org.apache.maven.plugin.AbstractMojo;
+import org.apache.maven.plugin.MojoExecutionException;
+import org.apache.maven.plugin.MojoFailureException;
+import org.apache.maven.plugins.annotations.LifecyclePhase;
+import org.apache.maven.plugins.annotations.Mojo;
+import org.apache.maven.plugins.annotations.Parameter;
+import org.apache.maven.plugins.annotations.ResolutionScope;
+import org.apache.maven.project.MavenProject;
+
+/**
+ * Prunes declarations not reachable from Java sources outside the selected
+ * folder.
+ */
+@Mojo(name = "remove-unused-code", defaultPhase = LifecyclePhase.PROCESS_SOURCES,
+		requiresDependencyResolution = ResolutionScope.COMPILE)
+public class RemoveUnusedCodeMojo extends AbstractMojo {
+	@Parameter(defaultValue = "${project}", readonly = true, required = true)
+	private MavenProject project;
+
+	/**
+	 * Source folders to analyze, relative to the project or absolute. Defaults to
+	 * Maven's compile source roots; configure all folders if they differ.
+	 */
+	@Parameter(defaultValue = "${project.compileSourceRoots}", required = true)
+	private List<String> sourceFolders;
+
+	/**
+	 * Folder to modify, as a project-relative path or an absolute path within a
+	 * source root.
+	 */
+	@Parameter(property = "clean.sourceFolder", required = true)
+	private File sourceFolder;
+
+	/** Fully qualified types whose complete declarations must be retained. */
+	@Parameter
+	private final List<String> keepTypes = new ArrayList<>();
+
+	/**
+	 * Java source level; defaults to Maven's compiler release/source properties,
+	 * JDT project settings, or the running JDK.
+	 */
+	@Parameter(property = "clean.sourceLevel")
+	private String sourceLevel;
+
+	/** Source encoding used for parsing and rewriting. */
+	@Parameter(property = "clean.encoding", defaultValue = "${project.build.sourceEncoding}")
+	private String encoding;
+
+	@Override
+	public void execute() throws MojoExecutionException, MojoFailureException {
+		try {
+			ProjectEnvironment environment = ProjectEnvironment.create(project, sourceFolders, sourceLevel, encoding);
+			Path base = project.getBasedir().toPath().toRealPath();
+			Path target = sourceFolder.toPath();
+			if (!target.isAbsolute()) {
+				target = base.resolve(target);
+			}
+			if (Files.isSymbolicLink(target) || !Files.isDirectory(target)) {
+				throw new MojoFailureException("sourceFolder must be an existing non-symlink directory: " + target);
+			}
+			target = target.toRealPath();
+			getLog().info("Selected source location: " + target);
+			getLog().warn("Only Java references are considered. Manifest, extension, service and reflection "
+					+ "entry points must be listed in keepTypes.");
+			SourcePruner pruner = new SourcePruner(environment, target, keepTypes);
+			SourcePruner.Result result = pruner.prune();
+			for (String declaration : result.removedDeclarations()) {
+				getLog().info("Removed " + declaration);
+			}
+			getLog().info("Pruned: " + result.removedDeclarations().size() + " declarations in " + result.changedFiles()
+			+ " files.");
+		} catch (DependencyResolutionRequiredException | IOException | IllegalArgumentException e) {
+			throw new MojoExecutionException("Cannot prune plugin sources: " + e.getMessage(), e);
+		}
+	}
+}
