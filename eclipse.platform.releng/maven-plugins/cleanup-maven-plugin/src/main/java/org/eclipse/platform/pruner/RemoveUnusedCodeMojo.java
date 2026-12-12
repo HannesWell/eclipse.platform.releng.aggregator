@@ -11,30 +11,32 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-import javax.inject.Inject;
-import javax.inject.Named;
-
+import org.apache.maven.artifact.DependencyResolutionRequiredException;
 import org.apache.maven.plugin.AbstractMojo;
 import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugin.MojoFailureException;
 import org.apache.maven.plugins.annotations.LifecyclePhase;
 import org.apache.maven.plugins.annotations.Mojo;
 import org.apache.maven.plugins.annotations.Parameter;
+import org.apache.maven.plugins.annotations.ResolutionScope;
 import org.apache.maven.project.MavenProject;
-import org.eclipse.tycho.core.TychoProject;
 
 /**
  * Prunes declarations not reachable from Java sources outside the selected
  * folder.
  */
-@Mojo(name = "remove-unused-code", defaultPhase = LifecyclePhase.PROCESS_SOURCES)
+@Mojo(name = "remove-unused-code", defaultPhase = LifecyclePhase.PROCESS_SOURCES,
+		requiresDependencyResolution = ResolutionScope.COMPILE)
 public class RemoveUnusedCodeMojo extends AbstractMojo {
 	@Parameter(defaultValue = "${project}", readonly = true, required = true)
 	private MavenProject project;
 
-	@Inject
-	@Named("eclipse-plugin")
-	private TychoProject tychoProject;
+	/**
+	 * Source folders to analyze, relative to the project or absolute. Defaults to
+	 * Maven's compile source roots; configure all folders if they differ.
+	 */
+	@Parameter(defaultValue = "${project.compileSourceRoots}", required = true)
+	private List<String> sourceFolders;
 
 	/**
 	 * Folder to modify, as a project-relative path or an absolute path within a
@@ -48,8 +50,8 @@ public class RemoveUnusedCodeMojo extends AbstractMojo {
 	private final List<String> keepTypes = new ArrayList<>();
 
 	/**
-	 * Java source level; defaults to Tycho's javacSource, JDT project settings, or
-	 * the running JDK.
+	 * Java source level; defaults to Maven's compiler release/source properties,
+	 * JDT project settings, or the running JDK.
 	 */
 	@Parameter(property = "clean.sourceLevel")
 	private String sourceLevel;
@@ -61,7 +63,7 @@ public class RemoveUnusedCodeMojo extends AbstractMojo {
 	@Override
 	public void execute() throws MojoExecutionException, MojoFailureException {
 		try {
-			ProjectEnvironment environment = ProjectEnvironment.create(project, tychoProject, sourceLevel, encoding);
+			ProjectEnvironment environment = ProjectEnvironment.create(project, sourceFolders, sourceLevel, encoding);
 			Path base = project.getBasedir().toPath().toRealPath();
 			Path target = sourceFolder.toPath();
 			if (!target.isAbsolute()) {
@@ -81,7 +83,7 @@ public class RemoveUnusedCodeMojo extends AbstractMojo {
 			}
 			getLog().info("Pruned: " + result.removedDeclarations().size() + " declarations in " + result.changedFiles()
 			+ " files.");
-		} catch (IOException | IllegalArgumentException e) {
+		} catch (DependencyResolutionRequiredException | IOException | IllegalArgumentException e) {
 			throw new MojoExecutionException("Cannot prune plugin sources: " + e.getMessage(), e);
 		}
 	}

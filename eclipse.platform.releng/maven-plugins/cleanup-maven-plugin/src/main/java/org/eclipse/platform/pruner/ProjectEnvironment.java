@@ -4,7 +4,6 @@
  */
 package org.eclipse.platform.pruner;
 
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.Charset;
@@ -14,43 +13,24 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Properties;
 
-import org.apache.maven.plugin.MojoFailureException;
+import org.apache.maven.artifact.DependencyResolutionRequiredException;
 import org.apache.maven.project.MavenProject;
 import org.eclipse.jdt.core.JavaCore;
-import org.eclipse.tycho.ReactorProject;
-import org.eclipse.tycho.core.BundleProject;
-import org.eclipse.tycho.core.TychoProject;
-import org.eclipse.tycho.core.osgitools.DefaultReactorProject;
-import org.eclipse.tycho.core.osgitools.project.BuildOutputJar;
-import org.eclipse.tycho.core.osgitools.project.EclipsePluginProject;
 
 record ProjectEnvironment(List<Path> sourceFolders, List<Path> classpath, Charset encoding, String sourceLevel) {
-	static ProjectEnvironment create(MavenProject project, TychoProject tychoProject, String sourceLevel,
-			String encoding) throws MojoFailureException, IOException {
-
-		if (!"eclipse-plugin".equals(project.getPackaging())) {
-			throw new MojoFailureException("The goal requires eclipse-plugin packaging.");
-		}
-		if (!(tychoProject instanceof BundleProject bundleProject)) {
-			throw new MojoFailureException("Tycho's eclipse-plugin project component is unavailable.");
-		}
-		ReactorProject reactor = DefaultReactorProject.adapt(project);
-		EclipsePluginProject plugin = bundleProject.getEclipsePluginProject(reactor);
-		if (!plugin.getBuildProperties().getSourceExcludes().isEmpty()
-				|| plugin.getOutputJars().stream().anyMatch(jar -> !jar.getFilesToExclude().isEmpty())) {
-			throw new MojoFailureException("Source exclusions are not supported.");
-		}
-		List<Path> sourceFolders = plugin.getOutputJars().stream().flatMap(jar -> jar.getSourceFolders().stream())
-				.map(File::toPath).distinct().toList();
-		List<Path> outputs = plugin.getOutputJars().stream().map(BuildOutputJar::getOutputDirectory).map(File::toPath)
-				.map(path -> path.toAbsolutePath().normalize()).toList();
-		List<Path> classpath = bundleProject.getClasspath(reactor).stream()
-				.filter(entry -> entry.getMavenProject() == null || !entry.getMavenProject().sameProject(reactor))
-				.flatMap(entry -> entry.getLocations().stream()).map(File::toPath)
-				.filter(path -> !outputs.contains(path.toAbsolutePath().normalize())).distinct().toList();
+	static ProjectEnvironment create(MavenProject project, List<String> sourceFolders, String sourceLevel, String encoding)
+			throws DependencyResolutionRequiredException, IOException {
+		List<Path> roots = sourceFolders.stream().map(Path::of)
+				.map(project.getBasedir().toPath()::resolve).distinct().toList();
+		Path output = Path.of(project.getBuild().getOutputDirectory()).toAbsolutePath().normalize();
+		List<Path> classpath = project.getCompileClasspathElements().stream().map(Path::of)
+				.filter(path -> !path.toAbsolutePath().normalize().equals(output)).distinct().toList();
 
 		String level = sourceLevel != null && !sourceLevel.isBlank() ? sourceLevel
-				: plugin.getBuildProperties().getJavacSource();
+				: project.getProperties().getProperty("maven.compiler.release");
+		if (level == null || level.isBlank()) {
+			level = project.getProperties().getProperty("maven.compiler.source");
+		}
 		if (level == null || level.isBlank()) {
 			level = sourceLevelFromJdt(project.getBasedir().toPath());
 		}
@@ -58,7 +38,7 @@ record ProjectEnvironment(List<Path> sourceFolders, List<Path> classpath, Charse
 			level = Integer.toString(Runtime.version().feature());
 		}
 		Charset charset = encoding == null || encoding.isBlank() ? StandardCharsets.UTF_8 : Charset.forName(encoding);
-		return new ProjectEnvironment(sourceFolders, classpath, charset, level);
+		return new ProjectEnvironment(roots, classpath, charset, level);
 	}
 
 	static String sourceLevelFromJdt(Path basedir) throws IOException {
