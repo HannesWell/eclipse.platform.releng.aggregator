@@ -89,7 +89,7 @@ pipeline {
 						def repoName = githubAPI.getCurrentRepositoriesGithubName()
 						def prURL = githubAPI.createPullRequest(repoName, msg, """\
 							Enforce qualifier update for project(s) with comparator error in build `${buildId}`.
-							""".stripIndent(), branch, submodulePath ? submoduleBranches[submodulePath] : 'master')
+							""".stripIndent(), branch, submoduleBranches[submodulePath] ?: 'master')
 						echo "Created ${prURL}"
 					}
 				}

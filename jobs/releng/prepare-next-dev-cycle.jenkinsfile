@@ -95,7 +95,7 @@ pipeline {
 					git config --global user.email 'releng-bot@eclipse.org'
 					git config --global user.name 'Eclipse Releng Bot'
 					
-					# Create maintenance branch (at RC) and checkout the development branch (to allow switching branches)
+					# Create maintenance branch (at RC) and checkout the repository's main branch (to allow switching branches)
 					function createBranches() {
 						# The aggregator develops on master, a submodule on its branch in .gitmodules (toplevel and name are set by git submodule foreach)
 						local branch=master
@@ -252,7 +252,7 @@ pipeline {
 					}
 				}
 				replaceAllInFile('.gitmodules', [
-					'branch\\s*=\\s*\\S+' : "branch = ${MAINTENANCE_BRANCH}",
+					'branch\\s*=\\s*ma\\S+' : "branch = ${MAINTENANCE_BRANCH}",
 				])
 				
 				gitCommitAllExcludingSubmodules("Move ${PREVIOUS_RELEASE_VERSION}-I builds to ${MAINTENANCE_BRANCH} branch")
@@ -351,8 +351,8 @@ pipeline {
 				script {
 					def submoduleBranches = utilities.gitSubmoduleBranches()
 					utilities.runHereAndForEachGitSubmodule{ submodulePath ->
-						def developmentBranch = submodulePath ? submoduleBranches[submodulePath] : 'master'
-						utilities.gitPushBranch(developmentBranch, "prepare-R${NEXT_RELEASE_VERSION}")
+						def mainBranch = submoduleBranches[submodulePath] ?: 'master'
+						utilities.gitPushBranch(mainBranch, "prepare-R${NEXT_RELEASE_VERSION}")
 						utilities.gitPushBranch("${MAINTENANCE_BRANCH}", "${MAINTENANCE_BRANCH}")
 					}
 					// Push preparation of the maintenance to a separate branch (not directly to the maintenance branch),
@@ -390,8 +390,8 @@ pipeline {
 					
 					def submoduleBranches = utilities.gitSubmoduleBranches()
 					utilities.forEachGitSubmodule{ submodulePath ->
-						def developmentBranch = submoduleBranches[submodulePath]
-						def diff = sh(script:"git diff ${developmentBranch} origin/${developmentBranch} --shortstat", returnStdout: true).trim()
+						def mainBranch = submoduleBranches[submodulePath]
+						def diff = sh(script:"git diff ${mainBranch} origin/${mainBranch} --shortstat", returnStdout: true).trim()
 						if (diff.isEmpty()) {
 							echo "Skipping submodule without changes: ${submodulePath}"
 							return
@@ -401,7 +401,7 @@ pipeline {
 							Prepare development of Eclipse ${NEXT_RELEASE_VERSION}.
 							This complements:
 							- ${aggregatorPreparationPR}
-							""".stripIndent(), prBranch, developmentBranch)
+							""".stripIndent(), prBranch, mainBranch)
 					}
 					// Create maintenance branch preparation PR
 					githubAPI.createPullRequest('eclipse-platform/eclipse.platform.releng.aggregator',
