@@ -81,7 +81,7 @@ final class SourceCleaner {
 	private final Map<String, Declaration> bindings = new LinkedHashMap<>();
 
 	SourceCleaner(ProjectEnvironment environment, Path target) throws IOException {
-		sources = new JavaSources(environment, false);
+		sources = new JavaSources(environment);
 		this.target = target.toRealPath();
 		if (sources.sourceFolders.stream().noneMatch(this.target::startsWith)) {
 			throw new IOException("Selected folder is not within a project source root: " + target);

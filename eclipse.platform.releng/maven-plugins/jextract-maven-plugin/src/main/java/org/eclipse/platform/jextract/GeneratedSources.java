@@ -1,0 +1,126 @@
+/*
+ * Copyright (c) 2026 Eclipse contributors.
+ * SPDX-License-Identifier: EPL-2.0
+ */
+package org.eclipse.platform.jextract;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.eclipse.jdt.core.JavaCore;
+import org.eclipse.jdt.core.ToolFactory;
+import org.eclipse.jdt.core.compiler.IProblem;
+import org.eclipse.jdt.core.dom.AST;
+import org.eclipse.jdt.core.dom.ASTParser;
+import org.eclipse.jdt.core.dom.CompilationUnit;
+import org.eclipse.jdt.core.dom.FileASTRequestor;
+import org.eclipse.jdt.core.dom.rewrite.ASTRewrite;
+import org.eclipse.jdt.core.formatter.CodeFormatter;
+import org.eclipse.jdt.core.formatter.DefaultCodeFormatterConstants;
+import org.eclipse.jface.text.BadLocationException;
+import org.eclipse.jface.text.Document;
+import org.eclipse.text.edits.TextEdit;
+
+final class GeneratedSources {
+	final Map<Path, String> sources = new LinkedHashMap<>();
+
+	private final Path root;
+	private final Map<String, String> options = new HashMap<>();
+
+	GeneratedSources(Path root, boolean tabs, int indentationSize) {
+		this.root = root;
+		JavaCore.setComplianceOptions(JavaCore.VERSION_25, options);
+		options.put(JavaCore.COMPILER_DOC_COMMENT_SUPPORT, JavaCore.ENABLED);
+		options.put(DefaultCodeFormatterConstants.FORMATTER_TAB_CHAR, tabs ? JavaCore.TAB : JavaCore.SPACE);
+		options.put(DefaultCodeFormatterConstants.FORMATTER_TAB_SIZE, Integer.toString(indentationSize));
+		options.put(DefaultCodeFormatterConstants.FORMATTER_INDENTATION_SIZE, Integer.toString(indentationSize));
+	}
+
+	Map<Path, CompilationUnit> parse() throws IOException {
+		sources.clear();
+		try (var files = Files.walk(root)) {
+			for (Path file : files.filter(Files::isRegularFile).filter(p -> p.toString().endsWith(".java")).sorted()
+					.toList()) {
+				sources.put(file, Files.readString(file, StandardCharsets.UTF_8));
+			}
+		}
+		Map<Path, CompilationUnit> units = new LinkedHashMap<>();
+		if (sources.isEmpty()) {
+			return units;
+		}
+		ASTParser parser = ASTParser.newParser(AST.getJLSLatest());
+		parser.setCompilerOptions(options);
+		parser.setResolveBindings(true);
+		parser.setEnvironment(new String[0], new String[] { root.toString() }, new String[] { "UTF-8" }, true);
+		List<String> errors = new ArrayList<>();
+		parser.createASTs(sources.keySet().stream().map(Path::toString).toArray(String[]::new), null, new String[0],
+				new FileASTRequestor() {
+					@Override
+					public void acceptAST(String path, CompilationUnit unit) {
+						for (IProblem problem : unit.getProblems()) {
+							if (problem.isError()) {
+								errors.add(path + ":" + problem.getSourceLineNumber() + ": " + problem.getMessage());
+							}
+						}
+						units.put(Path.of(path), unit);
+					}
+				}, null);
+		if (!errors.isEmpty()) {
+			throw new IOException("Cannot analyze generated bindings:\n" + String.join("\n", errors));
+		}
+		return units;
+	}
+
+	String rewrite(Path file, ASTRewrite rewrite) throws IOException {
+		Document document = new Document(sources.get(file));
+		applyEdit(document, rewrite.rewriteAST(document, options));
+		return document.get();
+	}
+
+	void apply(Map<Path, String> changes) throws IOException {
+		for (var entry : changes.entrySet()) {
+			if (entry.getValue() == null) {
+				Files.delete(entry.getKey());
+			} else {
+				Files.writeString(entry.getKey(), entry.getValue(), StandardCharsets.UTF_8);
+			}
+		}
+	}
+
+	void enhance(String accessorStyle) throws IOException {
+		Map<Path, CompilationUnit> units = parse();
+		CodeFormatter formatter = ToolFactory.createCodeFormatter(options);
+		Map<Path, String> changes = new LinkedHashMap<>();
+		for (var entry : units.entrySet()) {
+			Path file = entry.getKey();
+			String text = sources.get(file);
+			if (!accessorStyle.equals("none")) {
+				ASTRewrite rewrite = StructAccessors.enhance(entry.getValue(), accessorStyle);
+				text = rewrite(file, rewrite);
+			}
+			Document document = new Document(text);
+			TextEdit edit = formatter.format(CodeFormatter.K_COMPILATION_UNIT, text, 0, text.length(), 0, "\n");
+			if (edit == null) {
+				throw new IOException("Cannot format generated source: " + file);
+			}
+			applyEdit(document, edit);
+			changes.put(file, document.get());
+		}
+		apply(changes);
+	}
+
+	private static void applyEdit(Document document, TextEdit edit) throws IOException {
+		try {
+			edit.apply(document);
+		} catch (BadLocationException e) {
+			throw new IOException("Cannot edit generated source", e);
+		}
+	}
+}

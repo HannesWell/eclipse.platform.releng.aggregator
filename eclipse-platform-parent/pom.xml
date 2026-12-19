@@ -890,6 +890,11 @@
           <artifactId>cleanup-maven-plugin</artifactId>
           <version>1.0.0-SNAPSHOT</version>
         </plugin>
+        <plugin>
+          <groupId>org.eclipse.platform.releng</groupId>
+          <artifactId>jextract-maven-plugin</artifactId>
+          <version>1.0.0-SNAPSHOT</version>
+        </plugin>
       </plugins>
     </pluginManagement>
   </build>

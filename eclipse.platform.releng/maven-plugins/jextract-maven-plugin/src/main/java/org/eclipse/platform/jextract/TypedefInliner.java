@@ -8,7 +8,7 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  *******************************************************************************/
-package org.eclipse.platform.cleanup;
+package org.eclipse.platform.jextract;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -50,13 +50,13 @@ final class TypedefInliner {
 	private record TypeDef(TypeSource subclass, TypeSource superclass) {
 	}
 
-	private final JavaSources javaSources;
+	private final GeneratedSources javaSources;
 	private final Set<String> requested;
 	private final Map<Path, CompilationUnit> units = new LinkedHashMap<>();
 
-	TypedefInliner(ProjectEnvironment environment, List<String> types) throws IOException {
+	TypedefInliner(GeneratedSources sources, List<String> types) {
 		requested = new LinkedHashSet<>(types);
-		javaSources = new JavaSources(environment, true);
+		javaSources = sources;
 	}
 
 	Result inline() throws IOException {

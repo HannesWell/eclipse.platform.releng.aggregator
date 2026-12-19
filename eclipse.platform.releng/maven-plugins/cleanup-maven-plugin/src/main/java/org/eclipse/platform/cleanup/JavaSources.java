@@ -41,14 +41,14 @@ final class JavaSources {
 	private final ProjectEnvironment environment;
 	private final Map<String, String> options = new HashMap<>();
 
-	JavaSources(ProjectEnvironment environment, boolean documentation) throws IOException {
+	JavaSources(ProjectEnvironment environment) throws IOException {
 		this.environment = environment;
 		if (!JavaCore.getAllVersions().contains(environment.sourceLevel())) {
 			throw new IllegalArgumentException("JDT does not support Java source level " + environment.sourceLevel()
 			+ "; configure clean.sourceLevel explicitly.");
 		}
 		JavaCore.setComplianceOptions(environment.sourceLevel(), options);
-		options.put(JavaCore.COMPILER_DOC_COMMENT_SUPPORT, documentation ? JavaCore.ENABLED : JavaCore.DISABLED);
+		options.put(JavaCore.COMPILER_DOC_COMMENT_SUPPORT, JavaCore.DISABLED);
 		Set<Path> normalized = new LinkedHashSet<>();
 		for (Path sourceFolder : environment.sourceFolders()) {
 			normalized.add(sourceFolder.toRealPath());
