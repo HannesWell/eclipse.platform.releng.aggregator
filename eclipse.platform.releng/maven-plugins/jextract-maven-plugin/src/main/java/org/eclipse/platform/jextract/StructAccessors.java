@@ -54,6 +54,7 @@ final class StructAccessors {
 		ASTRewrite rewrite = ASTRewrite.create(unit.getAST());
 		unit.accept(new ASTVisitor() {
 			private String arena;
+			private String segment;
 
 			@Override
 			public boolean visit(TypeDeclaration type) {
@@ -65,7 +66,10 @@ final class StructAccessors {
 						.findFirst();
 				if (allocator.isPresent()) {
 					if (!hasState(type)) {
-						addMembers(type, allocator.get().getReturnType2().toString(), arena(), style, rewrite);
+						if (segment == null) {
+							segment = importedType(unit, rewrite, MemorySegment.class);
+						}
+						addMembers(type, segment, arena(), style, rewrite);
 					}
 					return true;
 				}
@@ -75,12 +79,9 @@ final class StructAccessors {
 					if (Arrays.stream(binding.getDeclaredMethods())
 							.noneMatch(method -> method.isConstructor() && method.getParameterTypes().length == 1
 									&& method.getParameterTypes()[0].getQualifiedName().equals(ARENA))) {
-						String arenaType = Arrays.stream(parent.getDeclaredTypes())
-								.anyMatch(member -> member.getName().equals(Arena.class.getSimpleName())) ? ARENA
-										: arena();
 						ListRewrite members = rewrite.getListRewrite(type, TypeDeclaration.BODY_DECLARATIONS_PROPERTY);
 						addMethod(members, rewrite,
-								"public " + type.getName() + "(" + arenaType + " arena) { super(arena); }");
+								"public " + type.getName() + "(" + arena() + " arena) { super(arena); }");
 					}
 				}
 				return true;
@@ -88,7 +89,7 @@ final class StructAccessors {
 
 			private String arena() {
 				if (arena == null) {
-					arena = arenaType(unit, rewrite);
+					arena = importedType(unit, rewrite, Arena.class);
 				}
 				return arena;
 			}
@@ -103,33 +104,47 @@ final class StructAccessors {
 				&& method.getReturnType().getQualifiedName().equals(SEGMENT);
 	}
 
-	private static String arenaType(CompilationUnit unit, ASTRewrite rewrite) {
-		String simpleName = Arena.class.getSimpleName();
+	private static String importedType(CompilationUnit unit, ASTRewrite rewrite, Class<?> importedType) {
+		String simpleName = importedType.getSimpleName();
+		String qualifiedName = importedType.getName();
 		boolean[] conflict = { false };
 		unit.accept(new ASTVisitor() {
+			@Override
+			public boolean visit(TypeDeclaration declaration) {
+				ITypeBinding type = declaration.resolveBinding();
+				for (ITypeBinding parent = type == null ? null : type.getSuperclass(); parent != null;
+						parent = parent.getSuperclass()) {
+					if (Arrays.stream(parent.getDeclaredTypes()).anyMatch(member -> member.getName().equals(simpleName)
+							&& !member.getQualifiedName().equals(qualifiedName))) {
+						conflict[0] = true;
+					}
+				}
+				return true;
+			}
+
 			@Override
 			public boolean visit(SimpleName name) {
 				if (!conflict[0] && name.getIdentifier().equals(simpleName)
 						&& name.resolveBinding() instanceof ITypeBinding type
-						&& !type.getErasure().getQualifiedName().equals(ARENA)) {
+						&& !type.getErasure().getQualifiedName().equals(qualifiedName)) {
 					conflict[0] = true;
 				}
 				return false;
 			}
 		});
 		if (conflict[0]) {
-			return ARENA;
+			return qualifiedName;
 		}
 		for (Object item : unit.imports()) {
 			ImportDeclaration declaration = (ImportDeclaration) item;
 			if (!declaration.isStatic() && !declaration.isOnDemand()
-					&& declaration.getName().getFullyQualifiedName().equals(ARENA)) {
+					&& declaration.getName().getFullyQualifiedName().equals(qualifiedName)) {
 				return simpleName;
 			}
 		}
 		// An explicit import also disambiguates unused same-package and wildcard imports.
 		ImportDeclaration declaration = unit.getAST().newImportDeclaration();
-		declaration.setName(unit.getAST().newName(ARENA));
+		declaration.setName(unit.getAST().newName(qualifiedName));
 		rewrite.getListRewrite(unit, CompilationUnit.IMPORTS_PROPERTY).insertLast(declaration, null);
 		return simpleName;
 	}
@@ -206,11 +221,15 @@ final class StructAccessors {
 			for (Object item : method.parameters().subList(1, method.parameters().size())) {
 				var parameter = (SingleVariableDeclaration) item;
 				String argument = "arg" + (arguments.size() - 1);
-				declarations.add(parameter.getType() + " " + argument);
+				String parameterType = parameter.getType().resolveBinding().getQualifiedName().equals(SEGMENT)
+						? segment : parameter.getType().toString();
+				declarations.add(parameterType + " " + argument);
 				arguments.add(argument);
 			}
 			String invocation = type.getName() + "." + name + "(" + String.join(", ", arguments) + ");";
-			addMethod(members, rewrite, "public " + method.getReturnType2() + " " + instanceName
+			String returnType = binding.getReturnType().getQualifiedName().equals(SEGMENT)
+					? segment : method.getReturnType2().toString();
+			addMethod(members, rewrite, "public " + returnType + " " + instanceName
 					+ "(" + String.join(", ", declarations) + ") { " + (setter ? "" : "return ") + invocation + " }");
 		}
 	}

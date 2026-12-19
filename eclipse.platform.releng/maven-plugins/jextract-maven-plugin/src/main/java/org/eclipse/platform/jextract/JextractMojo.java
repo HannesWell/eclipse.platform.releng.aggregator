@@ -140,7 +140,7 @@ public class JextractMojo extends AbstractMojo {
 	@Parameter
 	private final List<String> variables = new ArrayList<>();
 
-	/** C typedef filters, each with name, optional javaName and inline flag. */
+	/** C typedef filters, each with name and inline flag. */
 	@Parameter
 	private final List<TypeDef> typeDefs = new ArrayList<>();
 

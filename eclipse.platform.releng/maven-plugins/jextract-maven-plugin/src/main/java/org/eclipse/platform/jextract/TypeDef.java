@@ -25,9 +25,6 @@ public class TypeDef {
 	/** Whether to inline the generated superclass into this typedef. */
 	private boolean inline;
 
-	/** Generated Java name, if jextract renamed the C typedef. */
-	private String javaName;
-
 	public String getName() {
 		if (name == null || name.isBlank()) {
 			throw new IllegalArgumentException("Each typeDef requires a name.");
@@ -40,7 +37,7 @@ public class TypeDef {
 	}
 
 	String qualifiedName(String targetPackage) {
-		String type = javaName == null ? getName() : javaName;
+		String type = getName();
 		return type.contains(".") || targetPackage == null || targetPackage.isBlank() ? type
 				: targetPackage + "." + type;
 	}
