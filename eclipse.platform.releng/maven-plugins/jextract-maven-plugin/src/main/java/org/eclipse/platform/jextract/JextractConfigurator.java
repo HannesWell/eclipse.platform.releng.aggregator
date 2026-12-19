@@ -19,9 +19,8 @@ import org.codehaus.plexus.configuration.PlexusConfiguration;
 /** Lets Maven bind inclusion tags to their nested classes. */
 public class JextractConfigurator extends BasicComponentConfigurator {
 	@Override
-	public void configureComponent(Object component, PlexusConfiguration configuration,
-			ExpressionEvaluator evaluator, ClassRealm realm, ConfigurationListener listener)
-			throws ComponentConfigurationException {
+	public void configureComponent(Object component, PlexusConfiguration configuration, ExpressionEvaluator evaluator,
+			ClassRealm realm, ConfigurationListener listener) throws ComponentConfigurationException {
 		PlexusConfiguration elements = configuration.getChild("includedElements", false);
 		if (elements != null) {
 			for (PlexusConfiguration element : elements.getChildren()) {

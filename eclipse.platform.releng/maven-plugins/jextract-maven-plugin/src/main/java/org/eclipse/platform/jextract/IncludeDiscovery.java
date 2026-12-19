@@ -30,6 +30,7 @@ import java.util.regex.Pattern;
 
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.plugin.logging.Log;
+import org.codehaus.plexus.util.Os;
 
 final class IncludeDiscovery {
 	private record Key(List<String> command, Path directory, String variable, String separator) {
@@ -71,9 +72,11 @@ final class IncludeDiscovery {
 		}
 	}
 
+	static boolean IS_WINDOWS;
+
 	static List<Path> windows(MavenSession session, String selection, Path directory, Log log)
 			throws IOException, InterruptedException {
-		if (!JextractMojo.isWindows()) {
+		if (!Os.isFamily(Os.FAMILY_WINDOWS)) {
 			throw new IOException("add-windows-includes is only supported on Windows.");
 		}
 		String architecture = switch (System.getProperty("os.arch")) {
@@ -95,7 +98,7 @@ final class IncludeDiscovery {
 			String tools = architecture.equals("arm64") ? "ARM64" : "x86.x64";
 			List<String> discovery = new ArrayList<>(List.of(vswhere.toString(), "-all", "-products",
 					ordered ? "*" : "Microsoft.VisualStudio.Product." + release[1], "-requires",
-							"Microsoft.VisualStudio.Component.VC.Tools." + tools, "-sort", "-property", "installationPath",
+					"Microsoft.VisualStudio.Component.VC.Tools." + tools, "-sort", "-property", "installationPath",
 					"-utf8"));
 			if (major != null) {
 				discovery.addAll(List.of("-version", "[" + major + ".0," + (major + 1) + ".0)"));

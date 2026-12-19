@@ -71,7 +71,10 @@ public abstract sealed class IncludedElement {
 
 	/** A C typedef to include, optionally replacing its generated superclass. */
 	public static final class TypeDef extends IncludedElement {
-		/** Whether to inline the superclass; by default only trivial aliases are inlined. */
+		/**
+		 * Whether to inline the superclass; by default only trivial aliases are
+		 * inlined.
+		 */
 		private Boolean inline;
 
 		@Override

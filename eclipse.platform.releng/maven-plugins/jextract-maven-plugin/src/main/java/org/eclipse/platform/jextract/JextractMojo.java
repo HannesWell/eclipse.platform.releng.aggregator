@@ -23,7 +23,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -38,6 +37,7 @@ import org.apache.maven.plugins.annotations.Parameter;
 import org.apache.maven.project.MavenProject;
 import org.apache.maven.toolchain.Toolchain;
 import org.apache.maven.toolchain.ToolchainManager;
+import org.codehaus.plexus.util.Os;
 import org.eclipse.platform.jextract.IncludedElement.TypeDef;
 
 /**
@@ -65,8 +65,7 @@ import org.eclipse.platform.jextract.IncludedElement.TypeDef;
  * constructors allocate in the supplied Arena; closing the Arena is the
  * caller's responsibility.
  */
-@Mojo(name = "generate", defaultPhase = LifecyclePhase.GENERATE_SOURCES, threadSafe = true,
-		configurator = "jextract")
+@Mojo(name = "generate", defaultPhase = LifecyclePhase.GENERATE_SOURCES, threadSafe = true, configurator = "jextract")
 public class JextractMojo extends AbstractMojo {
 	@Parameter(defaultValue = "${project}", readonly = true, required = true)
 	private MavenProject project;
@@ -135,8 +134,8 @@ public class JextractMojo extends AbstractMojo {
 	/**
 	 * Inclusion filters in any order: function, constant, struct, union, variable,
 	 * and typeDef. Entries may be text or elements with a name. For typeDef,
-	 * trivial aliases are inlined by default; set inline to false to retain one,
-	 * or true to require inlining.
+	 * trivial aliases are inlined by default; set inline to false to retain one, or
+	 * true to require inlining.
 	 */
 	@Parameter
 	private final List<IncludedElement> includedElements = new ArrayList<>();
@@ -167,13 +166,18 @@ public class JextractMojo extends AbstractMojo {
 	@Parameter
 	private final List<IncludeProvider> includeProviders = new ArrayList<>();
 
-	/**
-	 * Instance accessors on generated structs/unions: none, classic (getX/setX), or
-	 * compact (X()/X(value)). Constructors accept the caller's Arena. If compact
-	 * accessors collide with existing methods at compile time, use classic.
-	 */
-	@Parameter(defaultValue = "none", property = "jextract.accessorStyle")
-	private String accessorStyle;
+	/// If instance field accessors should be added for generated structs/unions (by
+	/// default jextract only generates only static accessors which receive
+	/// `MemorySegments`):
+	/// - `none` - do not generate instance field accessors
+	/// - `classic` -- classically setter and getter method like `int getX()` or
+	///   `setX(int x)`
+	/// - `compact` -- generate compact record like getters and setter `int x()` and
+	///   `x(int x)`
+	/// 
+	/// 
+	@Parameter(defaultValue = "none", property = "jextract.structFieldAccessors")
+	private String structAccessors;
 
 	/** Reformat generated Java indentation with tabs; false uses spaces. */
 	@Parameter(defaultValue = "true")
@@ -182,7 +186,7 @@ public class JextractMojo extends AbstractMojo {
 	@Override
 	public void execute() throws MojoExecutionException {
 		try {
-			if (!Set.of("none", "classic", "compact").contains(accessorStyle)) {
+			if (!Set.of("none", "classic", "compact").contains(structAccessors)) {
 				throw new IllegalArgumentException("accessorStyle must be none, classic or compact.");
 			}
 			Path directory = project.getBasedir().toPath();
@@ -195,7 +199,8 @@ public class JextractMojo extends AbstractMojo {
 					rawPackage == null ? targetPackage : null);
 			Path root = Path.of(session.getExecutionRootDirectory());
 			if (addWindowsIncludes != null && !addWindowsIncludes.isBlank()) {
-				addPaths(command, "--include-dir", IncludeDiscovery.windows(session, addWindowsIncludes, root, getLog()));
+				addPaths(command, "--include-dir",
+						IncludeDiscovery.windows(session, addWindowsIncludes, root, getLog()));
 			}
 			for (IncludeProvider provider : includeProviders) {
 				addPaths(command, "--include-dir", IncludeDiscovery.query(session, provider.command(), root,
@@ -206,7 +211,7 @@ public class JextractMojo extends AbstractMojo {
 			Commands.run(command, directory, getLog(), false);
 			if (dumpIncludes != null || arguments.stream().anyMatch(
 					argument -> Set.of("--help", "-h", "-?", "--version", "--dump-includes").contains(argument)
-					|| argument.startsWith("--dump-includes="))) {
+							|| argument.startsWith("--dump-includes="))) {
 				return;
 			}
 			GeneratedSources sources = new GeneratedSources(output, useTabs);
@@ -219,7 +224,7 @@ public class JextractMojo extends AbstractMojo {
 			if (inline.values().stream().anyMatch(value -> !Boolean.FALSE.equals(value))) {
 				new TypedefInliner(sources, inline).inline().forEach(name -> getLog().info("Inlined " + name));
 			}
-			sources.enhance(accessorStyle);
+			sources.enhance(structAccessors);
 			project.addCompileSourceRoot(output.toString());
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
@@ -264,9 +269,10 @@ public class JextractMojo extends AbstractMojo {
 			candidates.add(selected);
 		}
 		candidates.addAll(toolchainManager.getToolchains(session, "jextract", toolchain));
+		boolean isWindows = Os.isFamily(Os.FAMILY_WINDOWS);
 		for (Toolchain candidate : candidates) {
 			String tool = candidate.findTool("jextract");
-			if (tool == null && isWindows()) {
+			if (tool == null && isWindows) {
 				tool = candidate.findTool("jextract.bat");
 			}
 			if (tool != null) {
@@ -276,11 +282,7 @@ public class JextractMojo extends AbstractMojo {
 		if (!toolchain.isEmpty()) {
 			throw new IOException("No matching jextract Maven toolchain provides jextract: " + toolchain);
 		}
-		return Path.of(isWindows() ? "jextract.bat" : "jextract");
-	}
-
-	static boolean isWindows() {
-		return System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("windows");
+		return Path.of(isWindows ? "jextract.bat" : "jextract");
 	}
 
 	private static void add(List<String> command, String option, List<String> values) {

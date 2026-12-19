@@ -74,7 +74,7 @@ final class StructAccessors {
 					// Typedefs inherit the instance API but not the Arena constructor.
 					if (Arrays.stream(binding.getDeclaredMethods())
 							.noneMatch(method -> method.isConstructor() && method.getParameterTypes().length == 1
-							&& method.getParameterTypes()[0].getQualifiedName().equals(ARENA))) {
+									&& method.getParameterTypes()[0].getQualifiedName().equals(ARENA))) {
 						ListRewrite members = rewrite.getListRewrite(type, TypeDeclaration.BODY_DECLARATIONS_PROPERTY);
 						addMethod(members, rewrite,
 								"public " + type.getName() + "(" + arena() + " arena) { super(arena); }");
@@ -154,8 +154,8 @@ final class StructAccessors {
 		for (MethodDeclaration method : type.getMethods()) {
 			if (method.isConstructor() && method.parameters().isEmpty()) {
 				rewrite.getListRewrite(method.getBody(), Block.STATEMENTS_PROPERTY)
-				.insertLast(rewrite.createStringPlaceholder("this." + FIELD + " = " + segment + ".NULL;",
-						ASTNode.EXPRESSION_STATEMENT), null);
+						.insertLast(rewrite.createStringPlaceholder("this." + FIELD + " = " + segment + ".NULL;",
+								ASTNode.EXPRESSION_STATEMENT), null);
 			}
 		}
 		addMethod(members, rewrite,

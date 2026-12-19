@@ -196,7 +196,7 @@ final class TypedefInliner {
 		TypeDef typeDef = type == null ? null : typeDefs.get(type.getTypeDeclaration().getKey());
 		return typeDef != null
 				&& node.getIdentifier().equals(typeDef.superclass().declaration().getName().getIdentifier())
-				? typeDef.subclass().declaration().getName().getIdentifier()
+						? typeDef.subclass().declaration().getName().getIdentifier()
 						: null;
 	}
 
