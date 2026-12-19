@@ -89,10 +89,6 @@ public class JextractMojo extends AbstractMojo {
 	@Parameter(defaultValue = "${project.build.directory}/generated-sources/jextract", required = true)
 	private File outputDirectory;
 
-	/** Working directory, also used to locate compile_flags.txt. */
-	@Parameter(defaultValue = "${project.basedir}", required = true)
-	private File workingDirectory;
-
 	@Parameter
 	private String targetPackage;
 
@@ -150,31 +146,23 @@ public class JextractMojo extends AbstractMojo {
 
 	/**
 	 * Additional CLI tokens, passed without shell expansion. Supports every
-	 * installed jextract option, including @argument-files, -J options, --help and
+	 * installed jextract option, including @argument-files, --help and
 	 * --version. When using an argument file, configure outputDirectory and
 	 * targetPackage to match any corresponding options in the file.
 	 */
 	@Parameter
 	private final List<String> arguments = new ArrayList<>();
 
-	/** Extra environment variables for jextract and include providers. */
-	@Parameter
-	private final Map<String, String> environment = new LinkedHashMap<>();
-
-	/** Windows SDK/MSVC includes: oldest, latest, or e.g. 2022/Community. */
+	/** Windows includes for this JVM's architecture: oldest, latest, or e.g. 2022/Community. */
 	@Parameter(alias = "add-windows-includes", property = "jextract.addWindowsIncludes")
 	private String addWindowsIncludes;
-
-	@Parameter(defaultValue = "x64")
-	private String windowsArchitecture;
 
 	/**
 	 * Commands printing include directories, cached per Maven session. Commands run
 	 * from the session's execution root, not each reactor module. Each provider
-	 * accepts a list of command tokens and optionally environmentVariable and
-	 * separator fields. Without environmentVariable, stdout contains paths
-	 * separated by the platform path separator or newlines; otherwise it contains a
-	 * line of the form NAME=path-list.
+	 * accepts a list of command tokens and an optional environmentVariable.
+	 * Without it, stdout contains paths separated by newlines or the platform path
+	 * separator; otherwise it contains a line of the form NAME=path-list.
 	 */
 	@Parameter
 	private final List<IncludeProvider> includeProviders = new ArrayList<>();
@@ -190,43 +178,33 @@ public class JextractMojo extends AbstractMojo {
 	@Parameter(defaultValue = "true")
 	private boolean useTabs;
 
-	@Parameter(defaultValue = "4")
-	private int indentationSize;
-
-	@Parameter(defaultValue = "300")
-	private int timeoutSeconds;
-
 	@Override
 	public void execute() throws MojoExecutionException {
 		try {
 			if (!Set.of("none", "classic", "compact").contains(accessorStyle)) {
 				throw new IllegalArgumentException("accessorStyle must be none, classic or compact.");
 			}
-			if (indentationSize <= 0) {
-				throw new IllegalArgumentException("indentationSize must be positive.");
-			}
-			Path directory = workingDirectory.toPath().toAbsolutePath().normalize();
-			Path output = outputDirectory.toPath().toAbsolutePath().normalize();
-			List<String> command = command(findExecutable(), output);
+			Path directory = project.getBasedir().toPath();
+			String rawOutput = argumentValue("--output", null);
+			Path output = (rawOutput == null ? outputDirectory.toPath() : directory.resolve(rawOutput))
+					.toAbsolutePath().normalize();
+			String rawPackage = argumentValue("--target-package", "-t");
+			String generatedPackage = rawPackage == null ? targetPackage : rawPackage;
+			List<String> command = command(findExecutable(), rawOutput == null ? output.toString() : null,
+					rawPackage == null ? targetPackage : null);
 			Path root = Path.of(session.getExecutionRootDirectory());
 			if (addWindowsIncludes != null && !addWindowsIncludes.isBlank()) {
-				add(command, "--include-dir", IncludeDiscovery.windows(session, addWindowsIncludes, windowsArchitecture,
-						root, environment, timeoutSeconds, getLog()::warn));
+				add(command, "--include-dir", IncludeDiscovery.windows(session, addWindowsIncludes, root,
+						getLog()::warn));
 			}
 			for (IncludeProvider provider : includeProviders) {
-				add(command, "--include-dir", IncludeDiscovery.query(session, provider.command(), root, environment,
-						provider.environmentVariable(), provider.separator(), timeoutSeconds, getLog()::warn));
+				add(command, "--include-dir", IncludeDiscovery.query(session, provider.command(), root,
+						provider.environmentVariable(), File.pathSeparator, getLog()::warn));
 			}
 			command.addAll(arguments);
 			command.addAll(headers);
-			String rawOutput = argumentValue(arguments, "--output", null);
-			if (rawOutput != null) {
-				output = directory.resolve(rawOutput).normalize();
-			}
-			String rawPackage = argumentValue(arguments, "--target-package", "-t");
-			String generatedPackage = rawPackage == null ? targetPackage : rawPackage;
 			getLog().info("Running jextract: " + command.getFirst());
-			Commands.Output messages = Commands.run(command, directory, environment, timeoutSeconds);
+			Commands.Output messages = Commands.run(command, directory);
 			if (!messages.stdout().isBlank()) {
 				getLog().info(messages.stdout().stripTrailing());
 			}
@@ -241,12 +219,11 @@ public class JextractMojo extends AbstractMojo {
 			if (!Files.isDirectory(output)) {
 				throw new IOException("jextract did not create outputDirectory: " + output);
 			}
-			GeneratedSources sources = new GeneratedSources(output, useTabs, indentationSize);
+			GeneratedSources sources = new GeneratedSources(output, useTabs);
 			List<String> inline = typeDefs.stream().filter(TypeDef::isInline)
 					.map(type -> type.qualifiedName(generatedPackage)).toList();
 			if (!inline.isEmpty()) {
-				TypedefInliner.Result result = new TypedefInliner(sources, inline).inline();
-				result.renames().forEach(name -> getLog().info("Inlined " + name));
+				new TypedefInliner(sources, inline).inline().forEach(name -> getLog().info("Inlined " + name));
 			}
 			sources.enhance(accessorStyle);
 			project.addCompileSourceRoot(output.toString());
@@ -258,9 +235,10 @@ public class JextractMojo extends AbstractMojo {
 		}
 	}
 
-	List<String> command(String tool, Path output) {
-		List<String> command = new ArrayList<>(List.of(tool, "--output", output.toString()));
-		add(command, "--target-package", targetPackage);
+	private List<String> command(String tool, String output, String packageName) {
+		List<String> command = new ArrayList<>(List.of(tool));
+		add(command, "--output", output);
+		add(command, "--target-package", packageName);
 		add(command, "--header-class-name", headerClassName);
 		add(command, "--symbols-class-name", symbolsClassName);
 		add(command, "--dump-includes", dumpIncludes);
@@ -317,7 +295,7 @@ public class JextractMojo extends AbstractMojo {
 		values.forEach(value -> add(command, option, value));
 	}
 
-	private static String argumentValue(List<String> arguments, String option, String shortOption) {
+	private String argumentValue(String option, String shortOption) {
 		String result = null;
 		for (int i = 0; i < arguments.size(); i++) {
 			String argument = arguments.get(i);

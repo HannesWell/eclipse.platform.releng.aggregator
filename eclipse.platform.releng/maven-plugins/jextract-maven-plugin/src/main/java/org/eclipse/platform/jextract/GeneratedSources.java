@@ -47,16 +47,16 @@ final class GeneratedSources {
 	private final Path root;
 	private final Map<String, String> options = new HashMap<>();
 
-	GeneratedSources(Path root, boolean tabs, int indentationSize) {
+	GeneratedSources(Path root, boolean tabs) {
 		this.root = root;
 		JavaCore.setComplianceOptions(JavaCore.VERSION_25, options);
 		options.put(JavaCore.COMPILER_DOC_COMMENT_SUPPORT, JavaCore.ENABLED);
 		options.put(DefaultCodeFormatterConstants.FORMATTER_TAB_CHAR, tabs ? JavaCore.TAB : JavaCore.SPACE);
-		options.put(DefaultCodeFormatterConstants.FORMATTER_TAB_SIZE, Integer.toString(indentationSize));
-		options.put(DefaultCodeFormatterConstants.FORMATTER_INDENTATION_SIZE, Integer.toString(indentationSize));
+		options.put(DefaultCodeFormatterConstants.FORMATTER_TAB_SIZE, "4");
+		options.put(DefaultCodeFormatterConstants.FORMATTER_INDENTATION_SIZE, "4");
 	}
 
-	Map<Path, CompilationUnit> parse() throws IOException {
+	private void readSources() throws IOException {
 		sources.clear();
 		try (var files = Files.walk(root)) {
 			for (Path file : files.filter(Files::isRegularFile).filter(p -> p.toString().endsWith(".java")).sorted()
@@ -64,6 +64,10 @@ final class GeneratedSources {
 				sources.put(file, Files.readString(file, StandardCharsets.UTF_8));
 			}
 		}
+	}
+
+	Map<Path, CompilationUnit> parse() throws IOException {
+		readSources();
 		Map<Path, CompilationUnit> units = new LinkedHashMap<>();
 		if (sources.isEmpty()) {
 			return units;
@@ -71,20 +75,22 @@ final class GeneratedSources {
 		ASTParser parser = ASTParser.newParser(AST.getJLSLatest());
 		parser.setCompilerOptions(options);
 		parser.setResolveBindings(true);
-		parser.setEnvironment(new String[0], new String[] { root.toString() }, new String[] { "UTF-8" }, true);
+		parser.setEnvironment(new String[0], new String[] { root.toString() },
+				new String[] { StandardCharsets.UTF_8.name() }, true);
 		List<String> errors = new ArrayList<>();
-		parser.createASTs(sources.keySet().stream().map(Path::toString).toArray(String[]::new), null, new String[0],
+		String[] encodings = sources.keySet().stream().map(_ -> StandardCharsets.UTF_8.name()).toArray(String[]::new);
+		parser.createASTs(sources.keySet().stream().map(Path::toString).toArray(String[]::new), encodings, new String[0],
 				new FileASTRequestor() {
-			@Override
-			public void acceptAST(String path, CompilationUnit unit) {
-				for (IProblem problem : unit.getProblems()) {
-					if (problem.isError()) {
-						errors.add(path + ":" + problem.getSourceLineNumber() + ": " + problem.getMessage());
+					@Override
+					public void acceptAST(String path, CompilationUnit unit) {
+						for (IProblem problem : unit.getProblems()) {
+							if (problem.isError()) {
+								errors.add(path + ":" + problem.getSourceLineNumber() + ": " + problem.getMessage());
+							}
+						}
+						units.put(Path.of(path), unit);
 					}
-				}
-				units.put(Path.of(path), unit);
-			}
-		}, null);
+				}, null);
 		if (!errors.isEmpty()) {
 			throw new IOException("Cannot analyze generated bindings:\n" + String.join("\n", errors));
 		}
@@ -108,23 +114,28 @@ final class GeneratedSources {
 	}
 
 	void enhance(String accessorStyle) throws IOException {
-		Map<Path, CompilationUnit> units = parse();
+		Map<Path, CompilationUnit> units;
+		if (accessorStyle.equals("none")) {
+			readSources();
+			units = Map.of();
+		} else {
+			units = parse();
+		}
 		CodeFormatter formatter = ToolFactory.createCodeFormatter(options);
 		Map<Path, String> changes = new LinkedHashMap<>();
-		for (var entry : units.entrySet()) {
+		for (var entry : sources.entrySet()) {
 			Path file = entry.getKey();
-			String text = sources.get(file);
-			if (!accessorStyle.equals("none")) {
-				ASTRewrite rewrite = StructAccessors.enhance(entry.getValue(), accessorStyle);
-				text = rewrite(file, rewrite);
-			}
+			CompilationUnit unit = units.get(file);
+			String text = unit == null ? entry.getValue() : rewrite(file, StructAccessors.enhance(unit, accessorStyle));
 			Document document = new Document(text);
 			TextEdit edit = formatter.format(CodeFormatter.K_COMPILATION_UNIT, text, 0, text.length(), 0, "\n");
 			if (edit == null) {
 				throw new IOException("Cannot format generated source: " + file);
 			}
 			applyEdit(document, edit);
-			changes.put(file, document.get());
+			if (!entry.getValue().equals(document.get())) {
+				changes.put(file, document.get());
+			}
 		}
 		apply(changes);
 	}

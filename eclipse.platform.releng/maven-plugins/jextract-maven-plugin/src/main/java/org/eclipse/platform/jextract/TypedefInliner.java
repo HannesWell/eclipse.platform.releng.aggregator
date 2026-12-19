@@ -48,9 +48,6 @@ import org.eclipse.jdt.core.dom.rewrite.ListRewrite;
 
 final class TypedefInliner {
 
-	record Result(List<String> renames, Set<Path> changedFiles) {
-	}
-
 	private record TypeSource(Path file, TypeDeclaration declaration) {
 	}
 
@@ -66,7 +63,7 @@ final class TypedefInliner {
 		javaSources = sources;
 	}
 
-	Result inline() throws IOException {
+	List<String> inline() throws IOException {
 		units.putAll(javaSources.parse());
 		Map<String, TypeSource> types = new LinkedHashMap<>();
 		units.forEach((file, unit) -> {
@@ -144,7 +141,7 @@ final class TypedefInliner {
 			}
 		}
 		javaSources.apply(changes);
-		return new Result(List.copyOf(renames), Set.copyOf(changes.keySet()));
+		return renames;
 	}
 
 	private static String replacement(SimpleName node, Map<String, TypeDef> typeDefs) {

@@ -18,11 +18,12 @@
 package org.eclipse.platform.jextract;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 
 final class Commands {
 	record Output(String stdout, String stderr) {
@@ -31,34 +32,22 @@ final class Commands {
 	private Commands() {
 	}
 
-	static Output run(List<String> command, Path directory, Map<String, String> environment, int timeout)
-			throws IOException, InterruptedException {
-		if (timeout <= 0) {
-			throw new IllegalArgumentException("timeoutSeconds must be positive.");
-		}
-		ProcessBuilder builder = new ProcessBuilder(command).directory(directory.toFile());
-		builder.environment().putAll(environment);
-		Process process = builder.start();
-		StringBuilder stdout = new StringBuilder(), stderr = new StringBuilder();
-		IOException[] failures = new IOException[2];
-		Thread outReader = read(process.getInputStream(), stdout, failures, 0);
-		Thread errReader = read(process.getErrorStream(), stderr, failures, 1);
+	static Output run(List<String> command, Path directory) throws IOException, InterruptedException {
+		Process process = new ProcessBuilder(command).directory(directory.toFile()).start();
 		try {
-			if (!process.waitFor(timeout, TimeUnit.SECONDS)) {
-				throw new IOException("Command timed out after " + timeout + " seconds: " + command.getFirst());
+			process.getOutputStream().close();
+			var out = read(process.getInputStream());
+			var err = read(process.getErrorStream());
+			int exit = process.waitFor();
+			String stdout = out.get();
+			String stderr = err.get();
+			if (exit != 0) {
+				throw new IOException("Command failed (" + exit + "): " + command.getFirst() + "\n"
+						+ String.join("\n", stdout.stripTrailing(), stderr.stripTrailing()).strip());
 			}
-			outReader.join();
-			errReader.join();
-			for (IOException failure : failures) {
-				if (failure != null) {
-					throw failure;
-				}
-			}
-			if (process.exitValue() != 0) {
-				throw new IOException(
-						"Command failed (" + process.exitValue() + "): " + command.getFirst() + "\n" + stdout + stderr);
-			}
-			return new Output(stdout.toString(), stderr.toString());
+			return new Output(stdout, stderr);
+		} catch (ExecutionException e) {
+			throw new IOException("Cannot read output from " + command.getFirst(), e.getCause());
 		} finally {
 			if (process.isAlive()) {
 				process.descendants().forEach(ProcessHandle::destroyForcibly);
@@ -67,16 +56,13 @@ final class Commands {
 		}
 	}
 
-	private static Thread read(java.io.InputStream stream, StringBuilder output, IOException[] failures, int index) {
-		return Thread.ofVirtual().start(() -> {
-			try (var input = new java.io.BufferedReader(
-					new java.io.InputStreamReader(stream, StandardCharsets.UTF_8))) {
-				for (String line; (line = input.readLine()) != null;) {
-					output.append(line).append('\n');
-				}
-			} catch (IOException e) {
-				failures[index] = e;
+	private static FutureTask<String> read(InputStream stream) {
+		var task = new FutureTask<>(() -> {
+			try (stream) {
+				return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
 			}
 		});
+		Thread.startVirtualThread(task);
+		return task;
 	}
 }

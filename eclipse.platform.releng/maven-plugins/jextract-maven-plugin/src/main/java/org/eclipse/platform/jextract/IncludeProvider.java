@@ -17,36 +17,26 @@
  *******************************************************************************/
 package org.eclipse.platform.jextract;
 
-import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * A command that prints include directories, either one path list per line or
- * NAME=path-list when environmentVariable is specified. To capture a script's
- * environment, invoke a shell explicitly and print the variable after the
- * script.
+ * A command that prints include directories separated by newlines or the
+ * platform path separator. When environmentVariable is set, read the paths
+ * from a NAME=path-list line instead.
  */
 public class IncludeProvider {
 	private final List<String> command = new ArrayList<>();
 	private String environmentVariable;
-	private final String separator = File.pathSeparator;
 
 	List<String> command() {
 		if (command.isEmpty()) {
 			throw new IllegalArgumentException("An includeProvider requires a command.");
 		}
-		return List.copyOf(command);
+		return command;
 	}
 
 	String environmentVariable() {
 		return environmentVariable;
-	}
-
-	String separator() {
-		if (separator.isEmpty()) {
-			throw new IllegalArgumentException("Include provider separator must not be empty.");
-		}
-		return separator;
 	}
 }
