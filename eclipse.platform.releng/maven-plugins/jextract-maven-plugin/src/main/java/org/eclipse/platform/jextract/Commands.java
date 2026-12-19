@@ -24,15 +24,32 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
+import java.util.function.Consumer;
 
 final class Commands {
-	record Output(String stdout, String stderr) {
-	}
-
 	private Commands() {
 	}
 
-	static Output run(List<String> command, Path directory) throws IOException, InterruptedException {
+	static void run(List<String> command, Path directory, Consumer<String> info)
+			throws IOException, InterruptedException {
+		info.accept("Running command: " + command);
+		Process process = new ProcessBuilder(command).directory(directory.toFile()).inheritIO().start();
+		try {
+			int exit = process.waitFor();
+			if (exit != 0) {
+				throw new IOException("Command failed (" + exit + "): " + command);
+			}
+		} finally {
+			if (process.isAlive()) {
+				process.descendants().forEach(ProcessHandle::destroyForcibly);
+				process.destroyForcibly();
+			}
+		}
+	}
+
+	static String capture(List<String> command, Path directory, Consumer<String> info, Consumer<String> warning)
+			throws IOException, InterruptedException {
+		info.accept("Running command: " + command);
 		Process process = new ProcessBuilder(command).directory(directory.toFile()).start();
 		try {
 			process.getOutputStream().close();
@@ -41,11 +58,17 @@ final class Commands {
 			int exit = process.waitFor();
 			String stdout = out.get();
 			String stderr = err.get();
+			if (!stdout.isBlank()) {
+				info.accept(stdout.stripTrailing());
+			}
+			if (!stderr.isBlank()) {
+				warning.accept(stderr.stripTrailing());
+			}
 			if (exit != 0) {
 				throw new IOException("Command failed (" + exit + "): " + command.getFirst() + "\n"
 						+ String.join("\n", stdout.stripTrailing(), stderr.stripTrailing()).strip());
 			}
-			return new Output(stdout, stderr);
+			return stdout;
 		} catch (ExecutionException e) {
 			throw new IOException("Cannot read output from " + command.getFirst(), e.getCause());
 		} finally {

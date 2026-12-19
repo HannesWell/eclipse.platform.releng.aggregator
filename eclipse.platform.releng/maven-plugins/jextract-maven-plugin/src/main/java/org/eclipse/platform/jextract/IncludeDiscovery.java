@@ -35,45 +35,45 @@ final class IncludeDiscovery {
 	private record Key(List<String> command, Path directory, String variable, String separator) {
 	}
 
-	private record Directories(List<String> paths) {
+	private record Directories(List<Path> paths) {
 	}
 
 	private IncludeDiscovery() {
 	}
 
-	static List<String> query(MavenSession session, List<String> command, Path directory, String variable,
-			String separator, Consumer<String> warning) throws IOException, InterruptedException {
+	static List<Path> query(MavenSession session, List<String> command, Path directory, String variable,
+			String separator, Consumer<String> info, Consumer<String> warning)
+			throws IOException, InterruptedException {
 		var data = session.getRepositorySession().getData();
 		Key key = new Key(List.copyOf(command), directory, variable, separator);
 		synchronized (data) {
 			if (data.get(key) instanceof Directories cached) {
 				return cached.paths();
 			}
-			Commands.Output result = Commands.run(key.command(), directory);
-			if (!result.stderr().isBlank()) {
-				warning.accept(result.stderr().stripTrailing());
-			}
-			Set<String> paths = new LinkedHashSet<>();
+			String output = Commands.capture(key.command(), directory, info, warning);
+			Set<Path> paths = new LinkedHashSet<>();
 			String delimiter = Pattern.quote(separator);
-			for (String line : result.stdout().lines().toList()) {
+			for (String line : output.lines().toList()) {
 				if (variable != null) {
 					if (!line.regionMatches(true, 0, variable + "=", 0, variable.length() + 1)) {
 						continue;
 					}
 					line = line.substring(variable.length() + 1);
 				}
-				Arrays.stream(line.split(delimiter)).map(String::trim).filter(s -> !s.isEmpty()).forEach(paths::add);
+				Arrays.stream(line.split(delimiter)).map(String::trim).filter(s -> !s.isEmpty()).map(Path::of)
+						.forEach(paths::add);
 			}
 			if (paths.isEmpty()) {
 				throw new IOException("Include provider returned no directories: " + command.getFirst());
 			}
-			List<String> directories = List.copyOf(paths);
+			List<Path> directories = List.copyOf(paths);
 			data.set(key, new Directories(directories));
 			return directories;
 		}
 	}
 
-	static List<String> windows(MavenSession session, String selection, Path directory, Consumer<String> warning)
+	static List<Path> windows(MavenSession session, String selection, Path directory, Consumer<String> info,
+			Consumer<String> warning)
 			throws IOException, InterruptedException {
 		if (!System.getProperty("os.name").startsWith("Windows")) {
 			throw new IOException("add-windows-includes is only supported on Windows.");
@@ -102,8 +102,8 @@ final class IncludeDiscovery {
 			if (major != null) {
 				discovery.addAll(List.of("-version", "[" + major + ".0," + (major + 1) + ".0)"));
 			}
-			List<String> installations = query(session, discovery, directory, null, "\n", warning);
-			installation = Path.of(selection.equals("oldest") ? installations.getLast() : installations.getFirst());
+			List<Path> installations = query(session, discovery, directory, null, "\n", info, warning);
+			installation = selection.equals("oldest") ? installations.getLast() : installations.getFirst();
 		} else {
 			installation = Path.of(System.getenv().getOrDefault("ProgramFiles", "C:\\Program Files"))
 					.resolve("Microsoft Visual Studio").resolve(selection);
@@ -111,11 +111,11 @@ final class IncludeDiscovery {
 				installation = programFiles.resolve("Microsoft Visual Studio").resolve(selection);
 			}
 		}
-		return vcvars(session, installation, architecture, directory, warning);
+		return vcvars(session, installation, architecture, directory, info, warning);
 	}
 
-	private static List<String> vcvars(MavenSession session, Path installation, String architecture, Path directory,
-			Consumer<String> warning) throws IOException, InterruptedException {
+	private static List<Path> vcvars(MavenSession session, Path installation, String architecture, Path directory,
+			Consumer<String> info, Consumer<String> warning) throws IOException, InterruptedException {
 		Path script = installation.resolve("VC/Auxiliary/Build/vcvarsall.bat");
 		if (!Files.isRegularFile(script)) {
 			throw new IOException("vcvarsall.bat not found: " + script);
@@ -125,6 +125,7 @@ final class IncludeDiscovery {
 			throw new IOException("Unsupported characters in vcvarsall.bat path: " + script);
 		}
 		String command = "chcp 65001 >nul && call \"" + path + "\" " + architecture + " && set INCLUDE";
-		return query(session, List.of("cmd.exe", "/d", "/s", "/c", command), directory, "INCLUDE", ";", warning);
+		return query(session, List.of("cmd.exe", "/d", "/s", "/c", command), directory, "INCLUDE", ";", info,
+				warning);
 	}
 }

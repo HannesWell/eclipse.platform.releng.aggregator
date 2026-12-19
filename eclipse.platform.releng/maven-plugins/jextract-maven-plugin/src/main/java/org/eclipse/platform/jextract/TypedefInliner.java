@@ -23,7 +23,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -32,6 +31,7 @@ import java.util.stream.Stream;
 
 import org.eclipse.jdt.core.dom.ASTNode;
 import org.eclipse.jdt.core.dom.ASTVisitor;
+import org.eclipse.jdt.core.dom.AnonymousClassDeclaration;
 import org.eclipse.jdt.core.dom.CompilationUnit;
 import org.eclipse.jdt.core.dom.IBinding;
 import org.eclipse.jdt.core.dom.IMethodBinding;
@@ -55,11 +55,11 @@ final class TypedefInliner {
 	}
 
 	private final GeneratedSources javaSources;
-	private final Set<String> requested;
+	private final Map<String, Boolean> requested;
 	private final Map<Path, CompilationUnit> units = new LinkedHashMap<>();
 
-	TypedefInliner(GeneratedSources sources, List<String> types) {
-		requested = new LinkedHashSet<>(types);
+	TypedefInliner(GeneratedSources sources, Map<String, Boolean> types) {
+		requested = new LinkedHashMap<>(types);
 		javaSources = sources;
 	}
 
@@ -77,18 +77,60 @@ final class TypedefInliner {
 		Map<Path, TypeDef> superclasses = new LinkedHashMap<>();
 		List<String> renames = new ArrayList<>();
 		Set<Path> participating = new HashSet<>();
-		for (String name : requested) {
+		Map<String, Integer> subclassCounts = new LinkedHashMap<>();
+		units.values().forEach(unit -> unit.accept(new ASTVisitor() {
+			private void count(ITypeBinding type) {
+				ITypeBinding parent = type == null ? null : type.getSuperclass();
+				if (parent != null) {
+					subclassCounts.merge(parent.getTypeDeclaration().getKey(), 1, Integer::sum);
+				}
+			}
+
+			@Override
+			public boolean visit(TypeDeclaration type) {
+				count(type.resolveBinding());
+				return true;
+			}
+
+			@Override
+			public boolean visit(AnonymousClassDeclaration type) {
+				count(type.resolveBinding());
+				return true;
+			}
+		}));
+		for (var request : requested.entrySet()) {
+			String name = request.getKey();
+			if (Boolean.FALSE.equals(request.getValue())) {
+				continue;
+			}
+			boolean required = Boolean.TRUE.equals(request.getValue());
 			TypeSource subclass = types.get(name);
 			if (subclass == null) {
-				throw new IllegalStateException("Typedef subclass not found: " + name);
+				if (required) {
+					throw new IllegalStateException("Typedef subclass not found: " + name);
+				}
+				continue;
 			}
 			ITypeBinding baseBinding = subclass.declaration().resolveBinding().getSuperclass();
 			TypeSource superclass = baseBinding == null ? null
 					: types.get(baseBinding.getTypeDeclaration().getQualifiedName());
 			if (superclass == null) {
-				throw new IllegalStateException("Superclass must be a source class in this plugin: " + name);
+				if (required) {
+					throw new IllegalStateException("Superclass must be a source class in this plugin: " + name);
+				}
+				continue;
 			}
-			assertIsTypeDef(subclass, superclass);
+			String invalid = invalidTypeDef(subclass, superclass);
+			if (invalid != null) {
+				if (required) {
+					throw new IllegalArgumentException(invalid + name);
+				}
+				continue;
+			}
+			if (!required && (subclassCounts.getOrDefault(baseBinding.getTypeDeclaration().getKey(), 0) != 1
+					|| subclassCounts.getOrDefault(subclass.declaration().resolveBinding().getKey(), 0) != 0)) {
+				continue;
+			}
 			if (!participating.add(subclass.file()) || !participating.add(superclass.file())) {
 				throw new IllegalStateException("Typedefs cannot share or overlap source classes: " + name);
 			}
@@ -220,10 +262,9 @@ final class TypedefInliner {
 		}
 	}
 
-	private void assertIsTypeDef(TypeSource child, TypeSource parent) {
+	private String invalidTypeDef(TypeSource child, TypeSource parent) {
 		TypeDeclaration sub = child.declaration();
 		TypeDeclaration base = parent.declaration();
-		String name = sub.resolveBinding().getQualifiedName();
 		if (sub.isInterface() || base.isInterface() || sub.getSuperclassType() == null
 				|| sub.getSuperclassType().isParameterizedType() || !sub.superInterfaceTypes().isEmpty()
 				|| !sub.typeParameters().isEmpty() || !base.typeParameters().isEmpty()
@@ -233,9 +274,7 @@ final class TypedefInliner {
 				|| units.get(child.file()).types().size() != 1 || units.get(parent.file()).types().size() != 1
 				|| !child.file().getFileName().toString().equals(sub.getName().getIdentifier() + ".java")
 				|| !parent.file().getFileName().toString().equals(base.getName().getIdentifier() + ".java")) {
-			throw new IllegalArgumentException(
-					"Typedef and superclass must be standalone top-level non-generic classes in the same package with matching modifiers; subclass annotations and interfaces are unsupported: "
-							+ name);
+			return "Typedef and superclass must be standalone top-level non-generic classes in the same package with matching modifiers; subclass annotations and interfaces are unsupported: ";
 		}
 		for (Object member : sub.bodyDeclarations()) {
 			if (!(member instanceof MethodDeclaration constructor) || !constructor.isConstructor()
@@ -243,8 +282,7 @@ final class TypedefInliner {
 					|| !constructor.typeParameters().isEmpty()
 					|| !constructor.modifiers().stream().allMatch(Modifier.class::isInstance)
 					|| constructor.getBody() == null || !constructor.getBody().statements().isEmpty()) {
-				throw new IllegalArgumentException(
-						"Typedef subclass contains behavior that cannot be discarded: " + name);
+				return "Typedef subclass contains behavior that cannot be discarded: ";
 			}
 		}
 		List<IMethodBinding> childConstructors = Stream.of(sub.resolveBinding().getDeclaredMethods())
@@ -255,8 +293,8 @@ final class TypedefInliner {
 				|| parentConstructors.getFirst().getParameterTypes().length != 0
 				|| childConstructors.getFirst().getModifiers() != parentConstructors.getFirst().getModifiers()
 				|| parentConstructors.getFirst().getExceptionTypes().length != 0) {
-			throw new IllegalArgumentException(
-					"Typedef and superclass must have matching no-argument constructors: " + name);
+			return "Typedef and superclass must have matching no-argument constructors: ";
 		}
+		return null;
 	}
 }

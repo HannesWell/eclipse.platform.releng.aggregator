@@ -22,8 +22,13 @@ public class TypeDef {
 	/** C typedef name passed to --include-typedef. */
 	private String name;
 
-	/** Whether to inline the generated superclass into this typedef. */
-	private boolean inline;
+	/** Whether to inline the superclass; by default only trivial aliases are inlined. */
+	private Boolean inline;
+
+	/** Sets the name when configured as a text-only Maven element. */
+	public void set(String name) {
+		this.name = name;
+	}
 
 	public String getName() {
 		if (name == null || name.isBlank()) {
@@ -32,7 +37,7 @@ public class TypeDef {
 		return name;
 	}
 
-	public boolean isInline() {
+	public Boolean isInline() {
 		return inline;
 	}
 

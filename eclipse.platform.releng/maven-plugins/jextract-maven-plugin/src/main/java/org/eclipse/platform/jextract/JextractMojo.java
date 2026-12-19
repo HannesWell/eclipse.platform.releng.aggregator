@@ -49,7 +49,7 @@ import org.apache.maven.toolchain.ToolchainManager;
  * &lt;configuration&gt;
  *   &lt;headers&gt;&lt;header&gt;example.h&lt;/header&gt;&lt;/headers&gt;
  *   &lt;targetPackage&gt;example.bindings&lt;/targetPackage&gt;
- *   &lt;typeDefs&gt;&lt;typeDef&gt;&lt;name&gt;Point&lt;/name&gt;&lt;inline&gt;true&lt;/inline&gt;&lt;/typeDef&gt;&lt;/typeDefs&gt;
+ *   &lt;typeDefs&gt;&lt;typeDef&gt;Point&lt;/typeDef&gt;&lt;/typeDefs&gt;
  *   &lt;accessorStyle&gt;classic&lt;/accessorStyle&gt;
  * &lt;/configuration&gt;
  * </pre>
@@ -73,22 +73,22 @@ public class JextractMojo extends AbstractMojo {
 
 	/** Executable path or command; takes precedence over toolchains and PATH. */
 	@Parameter(property = "jextract.executable")
-	private String executable;
+	private Path executable;
 
 	/**
-	 * Maven toolchain requirements, e.g. version and vendor. Both jextract and jdk
-	 * toolchains are searched for a tool named jextract. A standard jdk toolchain
-	 * can point its jdkHome at a jextract distribution.
+	 * Maven toolchain requirements, e.g. version and vendor. A Maven toolchain
+	 * factory for the {@code jextract} type must be registered, and the matching
+	 * toolchain must provide a tool named jextract.
 	 */
 	@Parameter
 	private final Map<String, String> toolchain = new LinkedHashMap<>();
 
-	/** Header paths, including jextract's special &lt;header.h&gt; notation. */
+	/** Header operands, including jextract's special &lt;header.h&gt; notation. */
 	@Parameter
 	private final List<String> headers = new ArrayList<>();
 
 	@Parameter(defaultValue = "${project.build.directory}/generated-sources/jextract", required = true)
-	private File outputDirectory;
+	private Path outputDirectory;
 
 	@Parameter
 	private String targetPackage;
@@ -100,7 +100,7 @@ public class JextractMojo extends AbstractMojo {
 	private String symbolsClassName;
 
 	@Parameter
-	private final List<String> includeDirectories = new ArrayList<>();
+	private final List<Path> includeDirectories = new ArrayList<>();
 
 	/** Macro definitions, e.g. NAME or NAME=value. */
 	@Parameter
@@ -117,11 +117,11 @@ public class JextractMojo extends AbstractMojo {
 	private boolean copyComments;
 
 	@Parameter
-	private String dumpIncludes;
+	private Path dumpIncludes;
 
 	/** macOS framework search directories (-F). */
 	@Parameter
-	private final List<String> frameworkDirectories = new ArrayList<>();
+	private final List<Path> frameworkDirectories = new ArrayList<>();
 
 	@Parameter
 	private final List<String> frameworks = new ArrayList<>();
@@ -141,7 +141,11 @@ public class JextractMojo extends AbstractMojo {
 	@Parameter
 	private final List<String> variables = new ArrayList<>();
 
-	/** C typedef filters, each with name and inline flag. */
+	/**
+	 * C typedef filters, as names or as elements with name and optional inline.
+	 * Trivial aliases are inlined by default; set inline to false to retain one,
+	 * or true to require inlining and fail if it is not supported.
+	 */
 	@Parameter
 	private final List<TypeDef> typeDefs = new ArrayList<>();
 
@@ -190,31 +194,25 @@ public class JextractMojo extends AbstractMojo {
 			}
 			Path directory = project.getBasedir().toPath();
 			String rawOutput = argumentValue("--output", null);
-			Path output = (rawOutput == null ? outputDirectory.toPath() : directory.resolve(rawOutput)).toAbsolutePath()
+			Path output = (rawOutput == null ? outputDirectory : directory.resolve(rawOutput)).toAbsolutePath()
 					.normalize();
 			String rawPackage = argumentValue("--target-package", "-t");
 			String generatedPackage = rawPackage == null ? targetPackage : rawPackage;
-			List<String> command = command(findExecutable(), rawOutput == null ? output.toString() : null,
+			List<String> command = command(findExecutable().toString(), rawOutput == null ? output : null,
 					rawPackage == null ? targetPackage : null);
 			Path root = Path.of(session.getExecutionRootDirectory());
 			if (addWindowsIncludes != null && !addWindowsIncludes.isBlank()) {
-				add(command, "--include-dir",
-						IncludeDiscovery.windows(session, addWindowsIncludes, root, getLog()::warn));
+				addPaths(command, "--include-dir", IncludeDiscovery.windows(session, addWindowsIncludes, root,
+						getLog()::info, getLog()::warn));
 			}
 			for (IncludeProvider provider : includeProviders) {
-				add(command, "--include-dir", IncludeDiscovery.query(session, provider.command(), root,
-						provider.environmentVariable(), File.pathSeparator, getLog()::warn));
+				addPaths(command, "--include-dir", IncludeDiscovery.query(session, provider.command(), root,
+						provider.environmentVariable(), File.pathSeparator, getLog()::info,
+						getLog()::warn));
 			}
 			command.addAll(arguments);
 			command.addAll(headers);
-			getLog().info("Running jextract: " + command.getFirst());
-			Commands.Output messages = Commands.run(command, directory);
-			if (!messages.stdout().isBlank()) {
-				getLog().info(messages.stdout().stripTrailing());
-			}
-			if (!messages.stderr().isBlank()) {
-				getLog().warn(messages.stderr().stripTrailing());
-			}
+			Commands.run(command, directory, getLog()::info);
 			if (dumpIncludes != null || arguments.stream().anyMatch(
 					argument -> Set.of("--help", "-h", "-?", "--version", "--dump-includes").contains(argument)
 					|| argument.startsWith("--dump-includes="))) {
@@ -224,9 +222,11 @@ public class JextractMojo extends AbstractMojo {
 				throw new IOException("jextract did not create outputDirectory: " + output);
 			}
 			GeneratedSources sources = new GeneratedSources(output, useTabs);
-			List<String> inline = typeDefs.stream().filter(TypeDef::isInline)
-					.map(type -> type.qualifiedName(generatedPackage)).toList();
-			if (!inline.isEmpty()) {
+			Map<String, Boolean> inline = new LinkedHashMap<>();
+			for (TypeDef type : typeDefs) {
+				inline.put(type.qualifiedName(generatedPackage), type.isInline());
+			}
+			if (inline.values().stream().anyMatch(value -> !Boolean.FALSE.equals(value))) {
 				new TypedefInliner(sources, inline).inline().forEach(name -> getLog().info("Inlined " + name));
 			}
 			sources.enhance(accessorStyle);
@@ -239,17 +239,17 @@ public class JextractMojo extends AbstractMojo {
 		}
 	}
 
-	private List<String> command(String tool, String output, String packageName) {
+	private List<String> command(String tool, Path output, String packageName) {
 		List<String> command = new ArrayList<>(List.of(tool));
 		add(command, "--output", output);
 		add(command, "--target-package", packageName);
 		add(command, "--header-class-name", headerClassName);
 		add(command, "--symbols-class-name", symbolsClassName);
 		add(command, "--dump-includes", dumpIncludes);
-		add(command, "--include-dir", includeDirectories);
+		addPaths(command, "--include-dir", includeDirectories);
 		add(command, "--define-macro", defineMacros);
 		add(command, "--library", libraries);
-		add(command, "-F", frameworkDirectories);
+		addPaths(command, "-F", frameworkDirectories);
 		add(command, "--framework", frameworks);
 		add(command, "--include-function", functions);
 		add(command, "--include-constant", constants);
@@ -266,33 +266,30 @@ public class JextractMojo extends AbstractMojo {
 		return command;
 	}
 
-	private String findExecutable() throws IOException {
-		if (executable != null && !executable.isBlank()) {
-			Path path = Path.of(executable);
-			return path.isAbsolute() || path.getParent() == null ? executable
-					: project.getBasedir().toPath().resolve(path).toString();
+	private Path findExecutable() throws IOException {
+		if (executable != null && !executable.toString().isBlank()) {
+			return executable.isAbsolute() || executable.getParent() == null ? executable
+					: project.getBasedir().toPath().resolve(executable);
 		}
-		for (String type : List.of("jextract", "jdk")) {
-			List<Toolchain> candidates = new ArrayList<>();
-			Toolchain selected = toolchainManager.getToolchainFromBuildContext(type, session);
-			if (selected != null && toolchain.isEmpty()) {
-				candidates.add(selected);
+		List<Toolchain> candidates = new ArrayList<>();
+		Toolchain selected = toolchainManager.getToolchainFromBuildContext("jextract", session);
+		if (selected != null && toolchain.isEmpty()) {
+			candidates.add(selected);
+		}
+		candidates.addAll(toolchainManager.getToolchains(session, "jextract", toolchain));
+		for (Toolchain candidate : candidates) {
+			String tool = candidate.findTool("jextract");
+			if (tool == null && isWindows()) {
+				tool = candidate.findTool("jextract.bat");
 			}
-			candidates.addAll(toolchainManager.getToolchains(session, type, toolchain));
-			for (Toolchain candidate : candidates) {
-				String tool = candidate.findTool("jextract");
-				if (tool == null && isWindows()) {
-					tool = candidate.findTool("jextract.bat");
-				}
-				if (tool != null && Files.isRegularFile(Path.of(tool))) {
-					return tool;
-				}
+			if (tool != null && Files.isRegularFile(Path.of(tool))) {
+				return Path.of(tool);
 			}
 		}
 		if (!toolchain.isEmpty()) {
-			throw new IOException("No matching Maven toolchain provides jextract: " + toolchain);
+			throw new IOException("No matching jextract Maven toolchain provides jextract: " + toolchain);
 		}
-		return isWindows() ? "jextract.bat" : "jextract";
+		return Path.of(isWindows() ? "jextract.bat" : "jextract");
 	}
 
 	private static boolean isWindows() {
@@ -301,6 +298,10 @@ public class JextractMojo extends AbstractMojo {
 
 	private static void add(List<String> command, String option, List<String> values) {
 		values.forEach(value -> add(command, option, value));
+	}
+
+	private static void addPaths(List<String> command, String option, List<Path> paths) {
+		paths.forEach(path -> add(command, option, path));
 	}
 
 	private String argumentValue(String option, String shortOption) {
@@ -324,6 +325,12 @@ public class JextractMojo extends AbstractMojo {
 		if (value != null) {
 			command.add(option);
 			command.add(value);
+		}
+	}
+
+	private static void add(List<String> command, String option, Path path) {
+		if (path != null) {
+			add(command, option, path.toString());
 		}
 	}
 }
