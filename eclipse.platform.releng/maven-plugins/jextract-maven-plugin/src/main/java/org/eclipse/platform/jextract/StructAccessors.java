@@ -74,11 +74,12 @@ final class StructAccessors {
 					return true;
 				}
 				ITypeBinding parent = binding.getSuperclass();
-				if (parent != null && Arrays.stream(parent.getDeclaredMethods()).anyMatch(StructAccessors::isAllocator)) {
+				if (parent != null
+						&& Arrays.stream(parent.getDeclaredMethods()).anyMatch(StructAccessors::isAllocator)) {
 					// Typedefs inherit the instance API but not the Arena constructor.
 					if (Arrays.stream(binding.getDeclaredMethods())
 							.noneMatch(method -> method.isConstructor() && method.getParameterTypes().length == 1
-									&& method.getParameterTypes()[0].getQualifiedName().equals(ARENA))) {
+							&& method.getParameterTypes()[0].getQualifiedName().equals(ARENA))) {
 						ListRewrite members = rewrite.getListRewrite(type, TypeDeclaration.BODY_DECLARATIONS_PROPERTY);
 						addMethod(members, rewrite,
 								"public " + type.getName() + "(" + arena() + " arena) { super(arena); }");
@@ -112,8 +113,8 @@ final class StructAccessors {
 			@Override
 			public boolean visit(TypeDeclaration declaration) {
 				ITypeBinding type = declaration.resolveBinding();
-				for (ITypeBinding parent = type == null ? null : type.getSuperclass(); parent != null;
-						parent = parent.getSuperclass()) {
+				for (ITypeBinding parent = type == null ? null : type.getSuperclass(); parent != null; parent = parent
+						.getSuperclass()) {
 					if (Arrays.stream(parent.getDeclaredTypes()).anyMatch(member -> member.getName().equals(simpleName)
 							&& !member.getQualifiedName().equals(qualifiedName))) {
 						conflict[0] = true;
@@ -142,7 +143,8 @@ final class StructAccessors {
 				return simpleName;
 			}
 		}
-		// An explicit import also disambiguates unused same-package and wildcard imports.
+		// An explicit import also disambiguates unused same-package and wildcard
+		// imports.
 		ImportDeclaration declaration = unit.getAST().newImportDeclaration();
 		declaration.setName(unit.getAST().newName(qualifiedName));
 		rewrite.getListRewrite(unit, CompilationUnit.IMPORTS_PROPERTY).insertLast(declaration, null);
@@ -169,7 +171,8 @@ final class StructAccessors {
 		return false;
 	}
 
-	private static void addMembers(TypeDeclaration type, String segment, String arena, String style, ASTRewrite rewrite) {
+	private static void addMembers(TypeDeclaration type, String segment, String arena, String style,
+			ASTRewrite rewrite) {
 		Set<String> signatures = new HashSet<>();
 		for (IMethodBinding method : type.resolveBinding().getDeclaredMethods()) {
 			signatures.add(signature(method.getName(), List.of(method.getParameterTypes())));
@@ -180,15 +183,15 @@ final class StructAccessors {
 		for (MethodDeclaration method : type.getMethods()) {
 			if (method.isConstructor() && method.parameters().isEmpty()) {
 				rewrite.getListRewrite(method.getBody(), Block.STATEMENTS_PROPERTY)
-						.insertLast(rewrite.createStringPlaceholder("this." + FIELD + " = " + segment + ".NULL;",
-								ASTNode.EXPRESSION_STATEMENT), null);
+				.insertLast(rewrite.createStringPlaceholder("this." + FIELD + " = " + segment + ".NULL;",
+						ASTNode.EXPRESSION_STATEMENT), null);
 			}
 		}
 		if (!signatures.add(type.getName() + "(" + ARENA + ")")) {
 			throw collision(type, "Arena constructor");
 		}
-		addMethod(members, rewrite, "public " + type.getName() + "(" + arena + " arena) { this." + FIELD
-				+ " = allocate(arena); }");
+		addMethod(members, rewrite,
+				"public " + type.getName() + "(" + arena + " arena) { this." + FIELD + " = allocate(arena); }");
 		if (!signatures.add("memorySegment()")) {
 			throw collision(type, "memorySegment()");
 		}
@@ -221,16 +224,16 @@ final class StructAccessors {
 			for (Object item : method.parameters().subList(1, method.parameters().size())) {
 				var parameter = (SingleVariableDeclaration) item;
 				String argument = "arg" + (arguments.size() - 1);
-				String parameterType = parameter.getType().resolveBinding().getQualifiedName().equals(SEGMENT)
-						? segment : parameter.getType().toString();
+				String parameterType = parameter.getType().resolveBinding().getQualifiedName().equals(SEGMENT) ? segment
+						: parameter.getType().toString();
 				declarations.add(parameterType + " " + argument);
 				arguments.add(argument);
 			}
 			String invocation = type.getName() + "." + name + "(" + String.join(", ", arguments) + ");";
-			String returnType = binding.getReturnType().getQualifiedName().equals(SEGMENT)
-					? segment : method.getReturnType2().toString();
-			addMethod(members, rewrite, "public " + returnType + " " + instanceName
-					+ "(" + String.join(", ", declarations) + ") { " + (setter ? "" : "return ") + invocation + " }");
+			String returnType = binding.getReturnType().getQualifiedName().equals(SEGMENT) ? segment
+					: method.getReturnType2().toString();
+			addMethod(members, rewrite, "public " + returnType + " " + instanceName + "("
+					+ String.join(", ", declarations) + ") { " + (setter ? "" : "return ") + invocation + " }");
 		}
 	}
 

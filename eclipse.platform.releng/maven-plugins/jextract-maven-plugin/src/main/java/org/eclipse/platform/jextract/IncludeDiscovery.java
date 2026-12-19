@@ -41,8 +41,8 @@ final class IncludeDiscovery {
 	private IncludeDiscovery() {
 	}
 
-	static List<String> query(MavenSession session, List<String> command, Path directory,
-			String variable, String separator, Consumer<String> warning) throws IOException, InterruptedException {
+	static List<String> query(MavenSession session, List<String> command, Path directory, String variable,
+			String separator, Consumer<String> warning) throws IOException, InterruptedException {
 		var data = session.getRepositorySession().getData();
 		Key key = new Key(List.copyOf(command), directory, variable, separator);
 		synchronized (data) {
@@ -73,16 +73,16 @@ final class IncludeDiscovery {
 		}
 	}
 
-	static List<String> windows(MavenSession session, String selection, Path directory,
-			Consumer<String> warning) throws IOException, InterruptedException {
+	static List<String> windows(MavenSession session, String selection, Path directory, Consumer<String> warning)
+			throws IOException, InterruptedException {
 		if (!System.getProperty("os.name").startsWith("Windows")) {
 			throw new IOException("add-windows-includes is only supported on Windows.");
 		}
 		String architecture = switch (System.getProperty("os.arch")) {
-			case "amd64", "x86_64" -> "amd64";
-			case "x86", "i386", "i686" -> "x86";
-			case "aarch64", "arm64" -> "arm64";
-			case String arch -> throw new IOException("Unsupported Windows architecture: " + arch);
+		case "amd64", "x86_64" -> "amd64";
+		case "x86", "i386", "i686" -> "x86";
+		case "aarch64", "arm64" -> "arm64";
+		case String arch -> throw new IOException("Unsupported Windows architecture: " + arch);
 		};
 		Path programFiles = Path.of(System.getenv().getOrDefault("ProgramFiles(x86)", "C:\\Program Files (x86)"));
 		boolean ordered = selection.equals("oldest") || selection.equals("latest");
@@ -97,7 +97,7 @@ final class IncludeDiscovery {
 			String tools = architecture.equals("arm64") ? "ARM64" : "x86.x64";
 			List<String> discovery = new ArrayList<>(List.of(vswhere.toString(), "-all", "-products",
 					ordered ? "*" : "Microsoft.VisualStudio.Product." + release[1], "-requires",
-					"Microsoft.VisualStudio.Component.VC.Tools." + tools, "-sort", "-property", "installationPath",
+							"Microsoft.VisualStudio.Component.VC.Tools." + tools, "-sort", "-property", "installationPath",
 					"-utf8"));
 			if (major != null) {
 				discovery.addAll(List.of("-version", "[" + major + ".0," + (major + 1) + ".0)"));

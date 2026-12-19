@@ -22,8 +22,8 @@ import java.util.List;
 
 /**
  * A command that prints include directories separated by newlines or the
- * platform path separator. When environmentVariable is set, read the paths
- * from a NAME=path-list line instead.
+ * platform path separator. When environmentVariable is set, read the paths from
+ * a NAME=path-list line instead.
  */
 public class IncludeProvider {
 	private final List<String> command = new ArrayList<>();

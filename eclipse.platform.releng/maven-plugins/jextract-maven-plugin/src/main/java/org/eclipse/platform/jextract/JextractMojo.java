@@ -24,6 +24,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -146,22 +147,25 @@ public class JextractMojo extends AbstractMojo {
 
 	/**
 	 * Additional CLI tokens, passed without shell expansion. Supports every
-	 * installed jextract option, including @argument-files, --help and
-	 * --version. When using an argument file, configure outputDirectory and
-	 * targetPackage to match any corresponding options in the file.
+	 * installed jextract option, including @argument-files, --help and --version.
+	 * When using an argument file, configure outputDirectory and targetPackage to
+	 * match any corresponding options in the file.
 	 */
 	@Parameter
 	private final List<String> arguments = new ArrayList<>();
 
-	/** Windows includes for this JVM's architecture: oldest, latest, or e.g. 2022/Community. */
+	/**
+	 * Windows includes for this JVM's architecture: oldest, latest, or e.g.
+	 * 2022/Community.
+	 */
 	@Parameter(alias = "add-windows-includes", property = "jextract.addWindowsIncludes")
 	private String addWindowsIncludes;
 
 	/**
 	 * Commands printing include directories, cached per Maven session. Commands run
 	 * from the session's execution root, not each reactor module. Each provider
-	 * accepts a list of command tokens and an optional environmentVariable.
-	 * Without it, stdout contains paths separated by newlines or the platform path
+	 * accepts a list of command tokens and an optional environmentVariable. Without
+	 * it, stdout contains paths separated by newlines or the platform path
 	 * separator; otherwise it contains a line of the form NAME=path-list.
 	 */
 	@Parameter
@@ -186,16 +190,16 @@ public class JextractMojo extends AbstractMojo {
 			}
 			Path directory = project.getBasedir().toPath();
 			String rawOutput = argumentValue("--output", null);
-			Path output = (rawOutput == null ? outputDirectory.toPath() : directory.resolve(rawOutput))
-					.toAbsolutePath().normalize();
+			Path output = (rawOutput == null ? outputDirectory.toPath() : directory.resolve(rawOutput)).toAbsolutePath()
+					.normalize();
 			String rawPackage = argumentValue("--target-package", "-t");
 			String generatedPackage = rawPackage == null ? targetPackage : rawPackage;
 			List<String> command = command(findExecutable(), rawOutput == null ? output.toString() : null,
 					rawPackage == null ? targetPackage : null);
 			Path root = Path.of(session.getExecutionRootDirectory());
 			if (addWindowsIncludes != null && !addWindowsIncludes.isBlank()) {
-				add(command, "--include-dir", IncludeDiscovery.windows(session, addWindowsIncludes, root,
-						getLog()::warn));
+				add(command, "--include-dir",
+						IncludeDiscovery.windows(session, addWindowsIncludes, root, getLog()::warn));
 			}
 			for (IncludeProvider provider : includeProviders) {
 				add(command, "--include-dir", IncludeDiscovery.query(session, provider.command(), root,
@@ -277,7 +281,7 @@ public class JextractMojo extends AbstractMojo {
 			candidates.addAll(toolchainManager.getToolchains(session, type, toolchain));
 			for (Toolchain candidate : candidates) {
 				String tool = candidate.findTool("jextract");
-				if (tool == null && System.getProperty("os.name").startsWith("Windows")) {
+				if (tool == null && isWindows()) {
 					tool = candidate.findTool("jextract.bat");
 				}
 				if (tool != null && Files.isRegularFile(Path.of(tool))) {
@@ -288,7 +292,11 @@ public class JextractMojo extends AbstractMojo {
 		if (!toolchain.isEmpty()) {
 			throw new IOException("No matching Maven toolchain provides jextract: " + toolchain);
 		}
-		return System.getProperty("os.name").startsWith("Windows") ? "jextract.bat" : "jextract";
+		return isWindows() ? "jextract.bat" : "jextract";
+	}
+
+	private static boolean isWindows() {
+		return System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("windows");
 	}
 
 	private static void add(List<String> command, String option, List<String> values) {

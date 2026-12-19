@@ -79,18 +79,18 @@ final class GeneratedSources {
 				new String[] { StandardCharsets.UTF_8.name() }, true);
 		List<String> errors = new ArrayList<>();
 		String[] encodings = sources.keySet().stream().map(_ -> StandardCharsets.UTF_8.name()).toArray(String[]::new);
-		parser.createASTs(sources.keySet().stream().map(Path::toString).toArray(String[]::new), encodings, new String[0],
-				new FileASTRequestor() {
-					@Override
-					public void acceptAST(String path, CompilationUnit unit) {
-						for (IProblem problem : unit.getProblems()) {
-							if (problem.isError()) {
-								errors.add(path + ":" + problem.getSourceLineNumber() + ": " + problem.getMessage());
-							}
-						}
-						units.put(Path.of(path), unit);
+		parser.createASTs(sources.keySet().stream().map(Path::toString).toArray(String[]::new), encodings,
+				new String[0], new FileASTRequestor() {
+			@Override
+			public void acceptAST(String path, CompilationUnit unit) {
+				for (IProblem problem : unit.getProblems()) {
+					if (problem.isError()) {
+						errors.add(path + ":" + problem.getSourceLineNumber() + ": " + problem.getMessage());
 					}
-				}, null);
+				}
+				units.put(Path.of(path), unit);
+			}
+		}, null);
 		if (!errors.isEmpty()) {
 			throw new IOException("Cannot analyze generated bindings:\n" + String.join("\n", errors));
 		}
