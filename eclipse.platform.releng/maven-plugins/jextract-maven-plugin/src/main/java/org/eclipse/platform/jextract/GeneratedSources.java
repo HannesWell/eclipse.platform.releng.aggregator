@@ -1,7 +1,20 @@
-/*
- * Copyright (c) 2026 Eclipse contributors.
- * SPDX-License-Identifier: EPL-2.0
- */
+/*******************************************************************************
+ * Copyright (c) 2026 Hannes Wellmann and others.
+ *
+ * This program and the accompanying materials
+ * are made available under the terms of the Eclipse Public License 2.0
+ * which accompanies this distribution, and is available at
+ * https://www.eclipse.org/legal/epl-2.0/
+ *
+ * AI Disclosure: This file was largely AI-generated. The AI-generated
+ * portions are made available under CC0-1.0 and not subject to the
+ * project's licence. The human contributor has reviewed and verified
+ * that the code is correct.
+
+ * SPDX-License-Identifier: EPL-2.0 and CC0-1.0
+ * Assisted-by: OpenAI GPT-6 Luna through Github Copilot
+ *
+ *******************************************************************************/
 package org.eclipse.platform.jextract;
 
 import java.io.IOException;
@@ -62,16 +75,16 @@ final class GeneratedSources {
 		List<String> errors = new ArrayList<>();
 		parser.createASTs(sources.keySet().stream().map(Path::toString).toArray(String[]::new), null, new String[0],
 				new FileASTRequestor() {
-					@Override
-					public void acceptAST(String path, CompilationUnit unit) {
-						for (IProblem problem : unit.getProblems()) {
-							if (problem.isError()) {
-								errors.add(path + ":" + problem.getSourceLineNumber() + ": " + problem.getMessage());
-							}
-						}
-						units.put(Path.of(path), unit);
+			@Override
+			public void acceptAST(String path, CompilationUnit unit) {
+				for (IProblem problem : unit.getProblems()) {
+					if (problem.isError()) {
+						errors.add(path + ":" + problem.getSourceLineNumber() + ": " + problem.getMessage());
 					}
-				}, null);
+				}
+				units.put(Path.of(path), unit);
+			}
+		}, null);
 		if (!errors.isEmpty()) {
 			throw new IOException("Cannot analyze generated bindings:\n" + String.join("\n", errors));
 		}

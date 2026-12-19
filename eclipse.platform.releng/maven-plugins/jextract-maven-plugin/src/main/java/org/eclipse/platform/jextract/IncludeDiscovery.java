@@ -1,7 +1,20 @@
-/*
- * Copyright (c) 2026 Eclipse contributors.
- * SPDX-License-Identifier: EPL-2.0
- */
+/*******************************************************************************
+ * Copyright (c) 2026 Hannes Wellmann and others.
+ *
+ * This program and the accompanying materials
+ * are made available under the terms of the Eclipse Public License 2.0
+ * which accompanies this distribution, and is available at
+ * https://www.eclipse.org/legal/epl-2.0/
+ *
+ * AI Disclosure: This file was largely AI-generated. The AI-generated
+ * portions are made available under CC0-1.0 and not subject to the
+ * project's licence. The human contributor has reviewed and verified
+ * that the code is correct.
+
+ * SPDX-License-Identifier: EPL-2.0 and CC0-1.0
+ * Assisted-by: OpenAI GPT-6 Luna through Github Copilot
+ *
+ *******************************************************************************/
 package org.eclipse.platform.jextract;
 
 import java.io.IOException;
@@ -29,9 +42,9 @@ final class IncludeDiscovery {
 	private IncludeDiscovery() {
 	}
 
-	static List<String> query(MavenSession session, List<String> command, Path directory, Map<String, String> environment,
-			String variable, String separator, int timeout, Consumer<String> warning)
-			throws IOException, InterruptedException {
+	static List<String> query(MavenSession session, List<String> command, Path directory,
+			Map<String, String> environment, String variable, String separator, int timeout, Consumer<String> warning)
+					throws IOException, InterruptedException {
 		var data = session.getRepositorySession().getData();
 		Key key = new Key(List.copyOf(command), directory, Map.copyOf(environment), variable, separator);
 		synchronized (data) {
@@ -51,7 +64,7 @@ final class IncludeDiscovery {
 					line = line.substring(variable.length() + 1);
 				}
 				Arrays.stream(line.split(Pattern.quote(separator))).map(String::trim).filter(s -> !s.isEmpty())
-						.forEach(paths::add);
+				.forEach(paths::add);
 			}
 			if (paths.isEmpty()) {
 				throw new IOException("Include provider returned no directories: " + command.getFirst());
@@ -64,12 +77,12 @@ final class IncludeDiscovery {
 
 	static List<String> windows(MavenSession session, String selection, String architecture, Path directory,
 			Map<String, String> environment, int timeout, Consumer<String> warning)
-			throws IOException, InterruptedException {
+					throws IOException, InterruptedException {
 		if (!System.getProperty("os.name").startsWith("Windows")) {
 			throw new IOException("add-windows-includes is only supported on Windows.");
 		}
-		if (!Set.of("x86", "x64", "amd64", "x86_amd64", "x86_arm", "x86_arm64", "amd64_x86", "amd64_arm",
-				"amd64_arm64").contains(architecture)) {
+		if (!Set.of("x86", "x64", "amd64", "x86_amd64", "x86_arm", "x86_arm64", "amd64_x86", "amd64_arm", "amd64_arm64")
+				.contains(architecture)) {
 			throw new IllegalArgumentException("Unsupported vcvarsall architecture: " + architecture);
 		}
 		Path programFiles = Path.of(System.getenv().getOrDefault("ProgramFiles(x86)", "C:\\Program Files (x86)"));
@@ -83,14 +96,17 @@ final class IncludeDiscovery {
 		if (ordered || major != null && Files.isRegularFile(vswhere)) {
 			List<String> discovery = new ArrayList<>(List.of(vswhere.toString(), "-all", "-products",
 					ordered ? "*" : "Microsoft.VisualStudio.Product." + release[1], "-requires",
-					"Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-sort", "-property", "installationPath",
+							"Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-sort", "-property", "installationPath",
 					"-utf8"));
 			if (major != null) {
 				discovery.addAll(List.of("-version", "[" + major + ".0," + (major + 1) + ".0)"));
 			}
-			// Cache discovery as well as vcvarsall; both are shared by all reactor projects.
-			List<String> installations = query(session, discovery, directory, environment, null, "\n", timeout, warning);
-			Path installation = Path.of(selection.equals("oldest") ? installations.getLast() : installations.getFirst());
+			// Cache discovery as well as vcvarsall; both are shared by all reactor
+			// projects.
+			List<String> installations = query(session, discovery, directory, environment, null, "\n", timeout,
+					warning);
+			Path installation = Path
+					.of(selection.equals("oldest") ? installations.getLast() : installations.getFirst());
 			return vcvars(session, installation, architecture, directory, environment, timeout, warning);
 		}
 		Path installation = Path.of(System.getenv().getOrDefault("ProgramFiles", "C:\\Program Files"))
@@ -103,7 +119,7 @@ final class IncludeDiscovery {
 
 	private static List<String> vcvars(MavenSession session, Path installation, String architecture, Path directory,
 			Map<String, String> environment, int timeout, Consumer<String> warning)
-			throws IOException, InterruptedException {
+					throws IOException, InterruptedException {
 		Path script = installation.resolve("VC/Auxiliary/Build/vcvarsall.bat");
 		if (!Files.isRegularFile(script)) {
 			throw new IOException("vcvarsall.bat not found: " + script);

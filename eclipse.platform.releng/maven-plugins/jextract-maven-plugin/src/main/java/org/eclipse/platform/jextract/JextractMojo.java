@@ -1,7 +1,20 @@
-/*
- * Copyright (c) 2026 Eclipse contributors.
- * SPDX-License-Identifier: EPL-2.0
- */
+/*******************************************************************************
+ * Copyright (c) 2026 Hannes Wellmann and others.
+ *
+ * This program and the accompanying materials
+ * are made available under the terms of the Eclipse Public License 2.0
+ * which accompanies this distribution, and is available at
+ * https://www.eclipse.org/legal/epl-2.0/
+ *
+ * AI Disclosure: This file was largely AI-generated. The AI-generated
+ * portions are made available under CC0-1.0 and not subject to the
+ * project's licence. The human contributor has reviewed and verified
+ * that the code is correct.
+
+ * SPDX-License-Identifier: EPL-2.0 and CC0-1.0
+ * Assisted-by: OpenAI GPT-6 Luna through Github Copilot
+ *
+ *******************************************************************************/
 package org.eclipse.platform.jextract;
 
 import java.io.File;
@@ -27,8 +40,9 @@ import org.apache.maven.toolchain.Toolchain;
 import org.apache.maven.toolchain.ToolchainManager;
 
 /**
- * Runs OpenJDK jextract and optionally enhances the generated structs. The tool is
- * not downloaded: configure an executable, a Maven toolchain, or PATH. For example:
+ * Runs OpenJDK jextract and optionally enhances the generated structs. The tool
+ * is not downloaded: configure an executable, a Maven toolchain, or PATH. For
+ * example:
  *
  * <pre>
  * &lt;configuration&gt;
@@ -40,9 +54,10 @@ import org.apache.maven.toolchain.ToolchainManager;
  * </pre>
  *
  * Type definitions are jextract include filters, and therefore restrict the
- * generated symbols in the same way as other --include options. Generated
- * instance accessors coexist with jextract's static API. Their constructors
- * allocate in the supplied Arena; closing the Arena is the caller's responsibility.
+ * generated symbols in the same way as other {@code --include} options.
+ * Generated instance accessors coexist with jextract's static API. Their
+ * constructors allocate in the supplied Arena; closing the Arena is the
+ * caller's responsibility.
  */
 @Mojo(name = "generate", defaultPhase = LifecyclePhase.GENERATE_SOURCES, threadSafe = true)
 public class JextractMojo extends AbstractMojo {
@@ -65,11 +80,11 @@ public class JextractMojo extends AbstractMojo {
 	 * can point its jdkHome at a jextract distribution.
 	 */
 	@Parameter
-	private Map<String, String> toolchain = new LinkedHashMap<>();
+	private final Map<String, String> toolchain = new LinkedHashMap<>();
 
 	/** Header paths, including jextract's special &lt;header.h&gt; notation. */
 	@Parameter
-	private List<String> headers = new ArrayList<>();
+	private final List<String> headers = new ArrayList<>();
 
 	@Parameter(defaultValue = "${project.build.directory}/generated-sources/jextract", required = true)
 	private File outputDirectory;
@@ -88,15 +103,15 @@ public class JextractMojo extends AbstractMojo {
 	private String symbolsClassName;
 
 	@Parameter
-	private List<String> includeDirectories = new ArrayList<>();
+	private final List<String> includeDirectories = new ArrayList<>();
 
 	/** Macro definitions, e.g. NAME or NAME=value. */
 	@Parameter
-	private List<String> defineMacros = new ArrayList<>();
+	private final List<String> defineMacros = new ArrayList<>();
 
 	/** Library names or colon-prefixed paths, as accepted by --library. */
 	@Parameter
-	private List<String> libraries = new ArrayList<>();
+	private final List<String> libraries = new ArrayList<>();
 
 	@Parameter
 	private boolean useSystemLoadLibrary;
@@ -109,29 +124,29 @@ public class JextractMojo extends AbstractMojo {
 
 	/** macOS framework search directories (-F). */
 	@Parameter
-	private List<String> frameworkDirectories = new ArrayList<>();
+	private final List<String> frameworkDirectories = new ArrayList<>();
 
 	@Parameter
-	private List<String> frameworks = new ArrayList<>();
+	private final List<String> frameworks = new ArrayList<>();
 
 	@Parameter
-	private List<String> functions = new ArrayList<>();
+	private final List<String> functions = new ArrayList<>();
 
 	@Parameter
-	private List<String> constants = new ArrayList<>();
+	private final List<String> constants = new ArrayList<>();
 
 	@Parameter
-	private List<String> structs = new ArrayList<>();
+	private final List<String> structs = new ArrayList<>();
 
 	@Parameter
-	private List<String> unions = new ArrayList<>();
+	private final List<String> unions = new ArrayList<>();
 
 	@Parameter
-	private List<String> variables = new ArrayList<>();
+	private final List<String> variables = new ArrayList<>();
 
 	/** C typedef filters, each with name, optional javaName and inline flag. */
 	@Parameter
-	private List<TypeDef> typeDefs = new ArrayList<>();
+	private final List<TypeDef> typeDefs = new ArrayList<>();
 
 	/**
 	 * Additional CLI tokens, passed without shell expansion. Supports every
@@ -140,11 +155,11 @@ public class JextractMojo extends AbstractMojo {
 	 * targetPackage to match any corresponding options in the file.
 	 */
 	@Parameter
-	private List<String> arguments = new ArrayList<>();
+	private final List<String> arguments = new ArrayList<>();
 
 	/** Extra environment variables for jextract and include providers. */
 	@Parameter
-	private Map<String, String> environment = new LinkedHashMap<>();
+	private final Map<String, String> environment = new LinkedHashMap<>();
 
 	/** Windows SDK/MSVC includes: oldest, latest, or e.g. 2022/Community. */
 	@Parameter(alias = "add-windows-includes", property = "jextract.addWindowsIncludes")
@@ -154,19 +169,19 @@ public class JextractMojo extends AbstractMojo {
 	private String windowsArchitecture;
 
 	/**
-	 * Commands printing include directories, cached per Maven session. Commands
-	 * run from the session's execution root, not each reactor module. Each provider
+	 * Commands printing include directories, cached per Maven session. Commands run
+	 * from the session's execution root, not each reactor module. Each provider
 	 * accepts a list of command tokens and optionally environmentVariable and
-	 * separator fields. Without environmentVariable, stdout contains paths separated
-	 * by the platform path separator or newlines; otherwise it contains a line of
-	 * the form NAME=path-list.
+	 * separator fields. Without environmentVariable, stdout contains paths
+	 * separated by the platform path separator or newlines; otherwise it contains a
+	 * line of the form NAME=path-list.
 	 */
 	@Parameter
-	private List<IncludeProvider> includeProviders = new ArrayList<>();
+	private final List<IncludeProvider> includeProviders = new ArrayList<>();
 
 	/**
-	 * Instance accessors on generated structs/unions: none, classic (getX/setX),
-	 * or compact (X()/X(value)). Constructors accept the caller's Arena.
+	 * Instance accessors on generated structs/unions: none, classic (getX/setX), or
+	 * compact (X()/X(value)). Constructors accept the caller's Arena.
 	 */
 	@Parameter(defaultValue = "none", property = "jextract.accessorStyle")
 	private String accessorStyle;
@@ -218,8 +233,8 @@ public class JextractMojo extends AbstractMojo {
 			if (!messages.stderr().isBlank()) {
 				getLog().warn(messages.stderr().stripTrailing());
 			}
-			if (dumpIncludes != null || arguments.stream().anyMatch(argument -> Set
-					.of("--help", "-h", "-?", "--version", "--dump-includes").contains(argument)
+			if (dumpIncludes != null || arguments.stream().anyMatch(
+					argument -> Set.of("--help", "-h", "-?", "--version", "--dump-includes").contains(argument)
 					|| argument.startsWith("--dump-includes="))) {
 				return;
 			}
@@ -311,7 +326,8 @@ public class JextractMojo extends AbstractMojo {
 					throw new IllegalArgumentException("Missing value for " + argument);
 				}
 				result = arguments.get(i);
-			} else if (shortOption != null && argument.startsWith(shortOption) && argument.length() > shortOption.length()) {
+			} else if (shortOption != null && argument.startsWith(shortOption)
+					&& argument.length() > shortOption.length()) {
 				result = argument.substring(shortOption.length());
 			}
 		}

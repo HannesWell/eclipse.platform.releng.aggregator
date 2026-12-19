@@ -1,7 +1,20 @@
-/*
- * Copyright (c) 2026 Eclipse contributors.
- * SPDX-License-Identifier: EPL-2.0
- */
+/*******************************************************************************
+ * Copyright (c) 2026 Hannes Wellmann and others.
+ *
+ * This program and the accompanying materials
+ * are made available under the terms of the Eclipse Public License 2.0
+ * which accompanies this distribution, and is available at
+ * https://www.eclipse.org/legal/epl-2.0/
+ *
+ * AI Disclosure: This file was largely AI-generated. The AI-generated
+ * portions are made available under CC0-1.0 and not subject to the
+ * project's licence. The human contributor has reviewed and verified
+ * that the code is correct.
+
+ * SPDX-License-Identifier: EPL-2.0 and CC0-1.0
+ * Assisted-by: OpenAI GPT-6 Luna through Github Copilot
+ *
+ *******************************************************************************/
 package org.eclipse.platform.jextract;
 
 import java.util.ArrayList;
@@ -41,8 +54,8 @@ final class StructAccessors {
 					}
 				} else if (type.resolveBinding() != null && isStruct(type.resolveBinding().getSuperclass())) {
 					// Typedefs inherit the instance API but not the Arena constructor.
-					if (Arrays.stream(type.resolveBinding().getDeclaredMethods()).noneMatch(method -> method.isConstructor()
-							&& method.getParameterTypes().length == 1
+					if (Arrays.stream(type.resolveBinding().getDeclaredMethods())
+							.noneMatch(method -> method.isConstructor() && method.getParameterTypes().length == 1
 							&& method.getParameterTypes()[0].getQualifiedName().equals(ARENA))) {
 						addConstructor(type, rewrite);
 					}
@@ -54,10 +67,11 @@ final class StructAccessors {
 	}
 
 	private static boolean isStruct(ITypeBinding type) {
-		return type != null && Arrays.stream(type.getDeclaredMethods()).anyMatch(method -> method.getName().equals("allocate")
-				&& Modifier.isStatic(method.getModifiers()) && method.getParameterTypes().length == 1
-				&& method.getParameterTypes()[0].getQualifiedName().equals("java.lang.foreign.SegmentAllocator")
-				&& method.getReturnType().getQualifiedName().equals(SEGMENT));
+		return type != null && Arrays.stream(type.getDeclaredMethods())
+				.anyMatch(method -> method.getName().equals("allocate") && Modifier.isStatic(method.getModifiers())
+						&& method.getParameterTypes().length == 1
+						&& method.getParameterTypes()[0].getQualifiedName().equals("java.lang.foreign.SegmentAllocator")
+						&& method.getReturnType().getQualifiedName().equals(SEGMENT));
 	}
 
 	private static boolean hasState(TypeDeclaration type) {
@@ -70,7 +84,8 @@ final class StructAccessors {
 									&& method.getParameterTypes().length == 0
 									&& method.getReturnType().getQualifiedName().equals(SEGMENT));
 					if (!generated) {
-						throw new IllegalArgumentException("Struct field conflicts with generated state: " + type.getName());
+						throw new IllegalArgumentException(
+								"Struct field conflicts with generated state: " + type.getName());
 					}
 					return true;
 				}
@@ -89,9 +104,9 @@ final class StructAccessors {
 				ASTNode.FIELD_DECLARATION), null);
 		for (MethodDeclaration method : type.getMethods()) {
 			if (method.isConstructor() && method.parameters().isEmpty()) {
-				rewrite.getListRewrite(method.getBody(), Block.STATEMENTS_PROPERTY).insertLast(
-						rewrite.createStringPlaceholder("this." + FIELD + " = " + SEGMENT + ".NULL;",
-								ASTNode.EXPRESSION_STATEMENT), null);
+				rewrite.getListRewrite(method.getBody(), Block.STATEMENTS_PROPERTY)
+				.insertLast(rewrite.createStringPlaceholder("this." + FIELD + " = " + SEGMENT + ".NULL;",
+						ASTNode.EXPRESSION_STATEMENT), null);
 			}
 		}
 		if (!signatures.add(type.getName() + "(" + ARENA + ")")) {
@@ -105,8 +120,8 @@ final class StructAccessors {
 		addMethod(members, rewrite, "public " + SEGMENT + " memorySegment() { return this." + FIELD + "; }");
 		for (MethodDeclaration method : type.getMethods()) {
 			IMethodBinding binding = method.resolveBinding();
-			if (binding == null || !Modifier.isPublic(method.getModifiers()) || !Modifier.isStatic(method.getModifiers())
-					|| binding.getParameterTypes().length == 0
+			if (binding == null || !Modifier.isPublic(method.getModifiers())
+					|| !Modifier.isStatic(method.getModifiers()) || binding.getParameterTypes().length == 0
 					|| !binding.getParameterTypes()[0].getQualifiedName().equals(SEGMENT)) {
 				continue;
 			}
@@ -118,7 +133,8 @@ final class StructAccessors {
 			}
 			boolean setter = binding.getReturnType().getName().equals("void");
 			String instanceName = style.equals("classic")
-					? (setter ? "set" : "get") + Character.toUpperCase(name.charAt(0)) + name.substring(1) : name;
+					? (setter ? "set" : "get") + Character.toUpperCase(name.charAt(0)) + name.substring(1)
+					: name;
 			List<ITypeBinding> parameters = Arrays.asList(binding.getParameterTypes()).subList(1,
 					binding.getParameterTypes().length);
 			String signature = signature(instanceName, parameters);
@@ -132,21 +148,20 @@ final class StructAccessors {
 				arguments.add("arg" + i);
 			}
 			String invocation = type.getName() + "." + name + "(" + String.join(", ", arguments) + ");";
-			addMethod(members, rewrite,
-					"public " + binding.getReturnType().getQualifiedName() + " " + instanceName + "("
-							+ String.join(", ", declarations) + ") { " + (setter ? "" : "return ") + invocation + " }");
+			addMethod(members, rewrite, "public " + binding.getReturnType().getQualifiedName() + " " + instanceName
+					+ "(" + String.join(", ", declarations) + ") { " + (setter ? "" : "return ") + invocation + " }");
 		}
 	}
 
 	private static String signature(String name, List<ITypeBinding> parameters) {
 		return name + "(" + String.join(",", parameters.stream().map(t -> t.getErasure().getQualifiedName()).toList())
-				+ ")";
+		+ ")";
 	}
 
 	private static boolean objectMethod(String name, List<ITypeBinding> parameters) {
 		return parameters.isEmpty()
 				&& Set.of("getClass", "hashCode", "toString", "clone", "finalize", "notify", "notifyAll", "wait")
-						.contains(name)
+				.contains(name)
 				|| name.equals("wait");
 	}
 
