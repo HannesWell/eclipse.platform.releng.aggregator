@@ -18,23 +18,13 @@
 package org.eclipse.platform.jextract;
 
 /** A C typedef to include, optionally replacing its generated superclass. */
-public class TypeDef {
-	/** C typedef name passed to --include-typedef. */
-	private String name;
-
+public class TypeDef extends IncludedElement {
 	/** Whether to inline the superclass; by default only trivial aliases are inlined. */
 	private Boolean inline;
 
-	/** Sets the name when configured as a text-only Maven element. */
-	public void set(String name) {
-		this.name = name;
-	}
-
-	public String getName() {
-		if (name == null || name.isBlank()) {
-			throw new IllegalArgumentException("Each typeDef requires a name.");
-		}
-		return name;
+	@Override
+	String option() {
+		return "--include-typedef";
 	}
 
 	public Boolean isInline() {

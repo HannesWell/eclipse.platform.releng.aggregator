@@ -48,7 +48,12 @@ import org.apache.maven.toolchain.ToolchainManager;
  * &lt;configuration&gt;
  *   &lt;headers&gt;&lt;header&gt;example.h&lt;/header&gt;&lt;/headers&gt;
  *   &lt;targetPackage&gt;example.bindings&lt;/targetPackage&gt;
- *   &lt;typeDefs&gt;&lt;typeDef&gt;Point&lt;/typeDef&gt;&lt;/typeDefs&gt;
+ *   &lt;includedElements&gt;
+ *     &lt;struct&gt;_Point&lt;/struct&gt;
+ *     &lt;typeDef&gt;Point&lt;/typeDef&gt;
+ *     &lt;function&gt;movePoint&lt;/function&gt;
+ *     &lt;typeDef&gt;&lt;name&gt;Other&lt;/name&gt;&lt;inline&gt;false&lt;/inline&gt;&lt;/typeDef&gt;
+ *   &lt;/includedElements&gt;
  *   &lt;accessorStyle&gt;classic&lt;/accessorStyle&gt;
  * &lt;/configuration&gt;
  * </pre>
@@ -125,28 +130,14 @@ public class JextractMojo extends AbstractMojo {
 	@Parameter
 	private final List<String> frameworks = new ArrayList<>();
 
-	@Parameter
-	private final List<String> functions = new ArrayList<>();
-
-	@Parameter
-	private final List<String> constants = new ArrayList<>();
-
-	@Parameter
-	private final List<String> structs = new ArrayList<>();
-
-	@Parameter
-	private final List<String> unions = new ArrayList<>();
-
-	@Parameter
-	private final List<String> variables = new ArrayList<>();
-
 	/**
-	 * C typedef filters, as names or as elements with name and optional inline.
-	 * Trivial aliases are inlined by default; set inline to false to retain one,
-	 * or true to require inlining and fail if it is not supported.
+	 * Inclusion filters in any order: function, constant, struct, union, variable,
+	 * and typeDef. Entries may be text or elements with a name. For typeDef,
+	 * trivial aliases are inlined by default; set inline to false to retain one,
+	 * or true to require inlining.
 	 */
 	@Parameter
-	private final List<TypeDef> typeDefs = new ArrayList<>();
+	private final List<IncludedElement> includedElements = new ArrayList<>();
 
 	/**
 	 * Additional CLI tokens, passed without shell expansion. Supports every
@@ -218,8 +209,10 @@ public class JextractMojo extends AbstractMojo {
 			}
 			GeneratedSources sources = new GeneratedSources(output, useTabs);
 			Map<String, Boolean> inline = new LinkedHashMap<>();
-			for (TypeDef type : typeDefs) {
-				inline.put(type.qualifiedName(generatedPackage), type.isInline());
+			for (IncludedElement element : includedElements) {
+				if (element instanceof TypeDef type) {
+					inline.put(type.qualifiedName(generatedPackage), type.isInline());
+				}
 			}
 			if (inline.values().stream().anyMatch(value -> !Boolean.FALSE.equals(value))) {
 				new TypedefInliner(sources, inline).inline().forEach(name -> getLog().info("Inlined " + name));
@@ -246,12 +239,9 @@ public class JextractMojo extends AbstractMojo {
 		add(command, "--library", libraries);
 		addPaths(command, "-F", frameworkDirectories);
 		add(command, "--framework", frameworks);
-		add(command, "--include-function", functions);
-		add(command, "--include-constant", constants);
-		add(command, "--include-struct", structs);
-		add(command, "--include-union", unions);
-		add(command, "--include-var", variables);
-		add(command, "--include-typedef", typeDefs.stream().map(TypeDef::getName).toList());
+		for (IncludedElement element : includedElements) {
+			add(command, element.option(), element.getName());
+		}
 		if (useSystemLoadLibrary) {
 			command.add("--use-system-load-library");
 		}
