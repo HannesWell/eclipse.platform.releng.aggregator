@@ -1,0 +1,9 @@
+<component-set>
+  <components>
+    <component>
+      <role>org.codehaus.plexus.component.configurator.ComponentConfigurator</role>
+      <role-hint>jextract</role-hint>
+      <implementation>org.eclipse.platform.jextract.JextractConfigurator</implementation>
+    </component>
+  </components>
+</component-set>

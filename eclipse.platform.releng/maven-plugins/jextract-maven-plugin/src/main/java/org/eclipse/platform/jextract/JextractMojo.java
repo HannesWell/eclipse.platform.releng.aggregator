@@ -38,11 +38,12 @@ import org.apache.maven.plugins.annotations.Parameter;
 import org.apache.maven.project.MavenProject;
 import org.apache.maven.toolchain.Toolchain;
 import org.apache.maven.toolchain.ToolchainManager;
+import org.eclipse.platform.jextract.IncludedElement.TypeDef;
 
 /**
- * Runs OpenJDK jextract and optionally enhances the generated structs. The tool
- * is not downloaded: configure an executable, a Maven toolchain, or PATH. For
- * example:
+ * Runs OpenJDK jextract and optionally enhances the generated structs. Requires
+ * Java 25 or later to run Maven. The tool is not downloaded: configure an
+ * executable, a Maven toolchain, or PATH. For example:
  *
  * <pre>
  * &lt;configuration&gt;
@@ -64,7 +65,8 @@ import org.apache.maven.toolchain.ToolchainManager;
  * constructors allocate in the supplied Arena; closing the Arena is the
  * caller's responsibility.
  */
-@Mojo(name = "generate", defaultPhase = LifecyclePhase.GENERATE_SOURCES, threadSafe = true)
+@Mojo(name = "generate", defaultPhase = LifecyclePhase.GENERATE_SOURCES, threadSafe = true,
+		configurator = "jextract")
 public class JextractMojo extends AbstractMojo {
 	@Parameter(defaultValue = "${project}", readonly = true, required = true)
 	private MavenProject project;
