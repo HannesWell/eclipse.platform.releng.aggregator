@@ -18,55 +18,44 @@
 package org.eclipse.platform.jextract;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
-import java.util.function.Consumer;
+
+import org.apache.maven.plugin.logging.Log;
 
 final class Commands {
 	private Commands() {
 	}
 
-	static void run(List<String> command, Path directory, Consumer<String> info)
+	static String run(List<String> command, Path directory, Log log, boolean captureOutput)
 			throws IOException, InterruptedException {
-		info.accept("Running command: " + command);
-		Process process = new ProcessBuilder(command).directory(directory.toFile()).inheritIO().start();
-		try {
-			int exit = process.waitFor();
-			if (exit != 0) {
-				throw new IOException("Command failed (" + exit + "): " + command);
-			}
-		} finally {
-			if (process.isAlive()) {
-				process.descendants().forEach(ProcessHandle::destroyForcibly);
-				process.destroyForcibly();
-			}
+		log.info("Running command: " + command);
+		ProcessBuilder builder = new ProcessBuilder(command).directory(directory.toFile()).inheritIO();
+		if (captureOutput) {
+			builder.redirectInput(ProcessBuilder.Redirect.PIPE).redirectOutput(ProcessBuilder.Redirect.PIPE);
 		}
-	}
-
-	static String capture(List<String> command, Path directory, Consumer<String> info, Consumer<String> warning)
-			throws IOException, InterruptedException {
-		info.accept("Running command: " + command);
-		Process process = new ProcessBuilder(command).directory(directory.toFile()).start();
+		Process process = builder.start();
 		try {
-			process.getOutputStream().close();
-			var out = read(process.getInputStream());
-			var err = read(process.getErrorStream());
-			int exit = process.waitFor();
-			String stdout = out.get();
-			String stderr = err.get();
-			if (!stdout.isBlank()) {
-				info.accept(stdout.stripTrailing());
+			FutureTask<String> output = null;
+			if (captureOutput) {
+				process.getOutputStream().close();
+				output = new FutureTask<>(() -> {
+					try (var stream = process.getInputStream()) {
+						return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+					}
+				});
+				Thread.startVirtualThread(output);
 			}
-			if (!stderr.isBlank()) {
-				warning.accept(stderr.stripTrailing());
+			int exit = process.waitFor();
+			String stdout = output == null ? "" : output.get();
+			if (!stdout.isBlank()) {
+				log.info(stdout.stripTrailing());
 			}
 			if (exit != 0) {
-				throw new IOException("Command failed (" + exit + "): " + command.getFirst() + "\n"
-						+ String.join("\n", stdout.stripTrailing(), stderr.stripTrailing()).strip());
+				throw new IOException("Command failed (" + exit + "): " + command.getFirst());
 			}
 			return stdout;
 		} catch (ExecutionException e) {
@@ -77,15 +66,5 @@ final class Commands {
 				process.destroyForcibly();
 			}
 		}
-	}
-
-	private static FutureTask<String> read(InputStream stream) {
-		var task = new FutureTask<>(() -> {
-			try (stream) {
-				return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
-			}
-		});
-		Thread.startVirtualThread(task);
-		return task;
 	}
 }

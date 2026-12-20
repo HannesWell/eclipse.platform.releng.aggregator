@@ -22,9 +22,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SegmentAllocator;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 
 import org.eclipse.jdt.core.dom.ASTNode;
 import org.eclipse.jdt.core.dom.ASTVisitor;
@@ -38,7 +36,6 @@ import org.eclipse.jdt.core.dom.Modifier;
 import org.eclipse.jdt.core.dom.SimpleName;
 import org.eclipse.jdt.core.dom.SingleVariableDeclaration;
 import org.eclipse.jdt.core.dom.TypeDeclaration;
-import org.eclipse.jdt.core.dom.VariableDeclarationFragment;
 import org.eclipse.jdt.core.dom.rewrite.ASTRewrite;
 import org.eclipse.jdt.core.dom.rewrite.ListRewrite;
 
@@ -62,10 +59,8 @@ final class StructAccessors {
 				if (binding == null) {
 					return true;
 				}
-				var allocator = Arrays.stream(type.getMethods()).filter(method -> isAllocator(method.resolveBinding()))
-						.findFirst();
-				if (allocator.isPresent()) {
-					if (!hasState(type)) {
+				if (Arrays.stream(binding.getDeclaredMethods()).anyMatch(StructAccessors::isAllocator)) {
+					if (Arrays.stream(binding.getDeclaredFields()).noneMatch(field -> field.getName().equals(FIELD))) {
 						if (segment == null) {
 							segment = importedType(unit, rewrite, MemorySegment.class);
 						}
@@ -151,32 +146,8 @@ final class StructAccessors {
 		return simpleName;
 	}
 
-	private static boolean hasState(TypeDeclaration type) {
-		for (var field : type.getFields()) {
-			for (Object item : field.fragments()) {
-				var fragment = (VariableDeclarationFragment) item;
-				if (fragment.getName().getIdentifier().equals(FIELD)) {
-					boolean generated = Arrays.stream(type.resolveBinding().getDeclaredMethods())
-							.anyMatch(method -> method.getName().equals("memorySegment")
-									&& method.getParameterTypes().length == 0
-									&& method.getReturnType().getQualifiedName().equals(SEGMENT));
-					if (!generated) {
-						throw new IllegalArgumentException(
-								"Struct field conflicts with generated state: " + type.getName());
-					}
-					return true;
-				}
-			}
-		}
-		return false;
-	}
-
 	private static void addMembers(TypeDeclaration type, String segment, String arena, String style,
 			ASTRewrite rewrite) {
-		Set<String> signatures = new HashSet<>();
-		for (IMethodBinding method : type.resolveBinding().getDeclaredMethods()) {
-			signatures.add(signature(method.getName(), List.of(method.getParameterTypes())));
-		}
 		ListRewrite members = rewrite.getListRewrite(type, TypeDeclaration.BODY_DECLARATIONS_PROPERTY);
 		members.insertLast(rewrite.createStringPlaceholder("private final " + segment + " " + FIELD + ";",
 				ASTNode.FIELD_DECLARATION), null);
@@ -187,16 +158,11 @@ final class StructAccessors {
 						ASTNode.EXPRESSION_STATEMENT), null);
 			}
 		}
-		if (!signatures.add(type.getName() + "(" + ARENA + ")")) {
-			throw collision(type, "Arena constructor");
-		}
 		addMethod(members, rewrite,
 				"public " + type.getName() + "(" + arena + " arena) { this." + FIELD + " = allocate(arena); }");
-		if (!signatures.add("memorySegment()")) {
-			throw collision(type, "memorySegment()");
-		}
 		addMethod(members, rewrite, "public " + segment + " memorySegment() { return this." + FIELD + "; }");
-		for (MethodDeclaration method : type.getMethods()) {
+		MethodDeclaration[] methods = type.getMethods();
+		for (MethodDeclaration method : methods) {
 			IMethodBinding binding = method.resolveBinding();
 			if (binding == null || !Modifier.isPublic(method.getModifiers())
 					|| !Modifier.isStatic(method.getModifiers()) || binding.getParameterTypes().length == 0
@@ -204,7 +170,7 @@ final class StructAccessors {
 				continue;
 			}
 			String name = method.getName().getIdentifier();
-			boolean field = Arrays.stream(type.getMethods())
+			boolean field = Arrays.stream(methods)
 					.anyMatch(candidate -> candidate.getName().getIdentifier().equals(name + "$layout"));
 			if (!field) {
 				continue;
@@ -213,12 +179,6 @@ final class StructAccessors {
 			String instanceName = style.equals("classic")
 					? (setter ? "set" : "get") + Character.toUpperCase(name.charAt(0)) + name.substring(1)
 					: name;
-			List<ITypeBinding> parameters = Arrays.asList(binding.getParameterTypes()).subList(1,
-					binding.getParameterTypes().length);
-			String signature = signature(instanceName, parameters);
-			if (!signatures.add(signature) || objectMethod(instanceName, parameters)) {
-				throw collision(type, signature);
-			}
 			List<String> declarations = new ArrayList<>();
 			List<String> arguments = new ArrayList<>(List.of("this." + FIELD));
 			for (Object item : method.parameters().subList(1, method.parameters().size())) {
@@ -235,23 +195,6 @@ final class StructAccessors {
 			addMethod(members, rewrite, "public " + returnType + " " + instanceName + "("
 					+ String.join(", ", declarations) + ") { " + (setter ? "" : "return ") + invocation + " }");
 		}
-	}
-
-	private static String signature(String name, List<ITypeBinding> parameters) {
-		return name + "(" + String.join(",", parameters.stream().map(t -> t.getErasure().getQualifiedName()).toList())
-		+ ")";
-	}
-
-	private static boolean objectMethod(String name, List<ITypeBinding> parameters) {
-		return parameters.isEmpty()
-				&& Set.of("getClass", "hashCode", "toString", "clone", "finalize", "notify", "notifyAll", "wait")
-				.contains(name)
-				|| name.equals("wait");
-	}
-
-	private static IllegalArgumentException collision(TypeDeclaration type, String signature) {
-		return new IllegalArgumentException("Instance accessor conflicts in " + type.getName() + ": " + signature
-				+ ". Try the other accessorStyle or rename the C field in the input header.");
 	}
 
 	private static void addMethod(ListRewrite members, ASTRewrite rewrite, String text) {

@@ -19,7 +19,6 @@ package org.eclipse.platform.jextract;
 
 import java.io.File;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -177,7 +176,8 @@ public class JextractMojo extends AbstractMojo {
 
 	/**
 	 * Instance accessors on generated structs/unions: none, classic (getX/setX), or
-	 * compact (X()/X(value)). Constructors accept the caller's Arena.
+	 * compact (X()/X(value)). Constructors accept the caller's Arena. If compact
+	 * accessors collide with existing methods at compile time, use classic.
 	 */
 	@Parameter(defaultValue = "none", property = "jextract.accessorStyle")
 	private String accessorStyle;
@@ -202,24 +202,19 @@ public class JextractMojo extends AbstractMojo {
 					rawPackage == null ? targetPackage : null);
 			Path root = Path.of(session.getExecutionRootDirectory());
 			if (addWindowsIncludes != null && !addWindowsIncludes.isBlank()) {
-				addPaths(command, "--include-dir", IncludeDiscovery.windows(session, addWindowsIncludes, root,
-						getLog()::info, getLog()::warn));
+				addPaths(command, "--include-dir", IncludeDiscovery.windows(session, addWindowsIncludes, root, getLog()));
 			}
 			for (IncludeProvider provider : includeProviders) {
 				addPaths(command, "--include-dir", IncludeDiscovery.query(session, provider.command(), root,
-						provider.environmentVariable(), File.pathSeparator, getLog()::info,
-						getLog()::warn));
+						provider.environmentVariable(), File.pathSeparator, getLog()));
 			}
 			command.addAll(arguments);
 			command.addAll(headers);
-			Commands.run(command, directory, getLog()::info);
+			Commands.run(command, directory, getLog(), false);
 			if (dumpIncludes != null || arguments.stream().anyMatch(
 					argument -> Set.of("--help", "-h", "-?", "--version", "--dump-includes").contains(argument)
 					|| argument.startsWith("--dump-includes="))) {
 				return;
-			}
-			if (!Files.isDirectory(output)) {
-				throw new IOException("jextract did not create outputDirectory: " + output);
 			}
 			GeneratedSources sources = new GeneratedSources(output, useTabs);
 			Map<String, Boolean> inline = new LinkedHashMap<>();
@@ -282,7 +277,7 @@ public class JextractMojo extends AbstractMojo {
 			if (tool == null && isWindows()) {
 				tool = candidate.findTool("jextract.bat");
 			}
-			if (tool != null && Files.isRegularFile(Path.of(tool))) {
+			if (tool != null) {
 				return Path.of(tool);
 			}
 		}
@@ -292,7 +287,7 @@ public class JextractMojo extends AbstractMojo {
 		return Path.of(isWindows() ? "jextract.bat" : "jextract");
 	}
 
-	private static boolean isWindows() {
+	static boolean isWindows() {
 		return System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("windows");
 	}
 

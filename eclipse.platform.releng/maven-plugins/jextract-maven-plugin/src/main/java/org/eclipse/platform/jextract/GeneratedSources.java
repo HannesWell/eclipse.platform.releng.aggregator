@@ -99,8 +99,7 @@ final class GeneratedSources {
 
 	String rewrite(Path file, ASTRewrite rewrite) throws IOException {
 		Document document = new Document(sources.get(file));
-		applyEdit(document, rewrite.rewriteAST(document, options));
-		return document.get();
+		return applyEdit(document, rewrite.rewriteAST(document, options));
 	}
 
 	void apply(Map<Path, String> changes) throws IOException {
@@ -132,19 +131,20 @@ final class GeneratedSources {
 			if (edit == null) {
 				throw new IOException("Cannot format generated source: " + file);
 			}
-			applyEdit(document, edit);
-			if (!entry.getValue().equals(document.get())) {
-				changes.put(file, document.get());
+			String formatted = applyEdit(document, edit);
+			if (!entry.getValue().equals(formatted)) {
+				changes.put(file, formatted);
 			}
 		}
 		apply(changes);
 	}
 
-	private static void applyEdit(Document document, TextEdit edit) throws IOException {
+	static String applyEdit(Document document, TextEdit edit) throws IOException {
 		try {
 			edit.apply(document);
 		} catch (BadLocationException e) {
 			throw new IOException("Cannot edit generated source", e);
 		}
+		return document.get();
 	}
 }

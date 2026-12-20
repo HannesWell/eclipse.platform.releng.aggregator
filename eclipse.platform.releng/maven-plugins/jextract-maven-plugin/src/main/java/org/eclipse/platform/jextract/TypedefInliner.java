@@ -20,7 +20,6 @@ package org.eclipse.platform.jextract;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -45,6 +44,9 @@ import org.eclipse.jdt.core.dom.SimpleName;
 import org.eclipse.jdt.core.dom.TypeDeclaration;
 import org.eclipse.jdt.core.dom.rewrite.ASTRewrite;
 import org.eclipse.jdt.core.dom.rewrite.ListRewrite;
+import org.eclipse.jface.text.Document;
+import org.eclipse.text.edits.MultiTextEdit;
+import org.eclipse.text.edits.ReplaceEdit;
 
 final class TypedefInliner {
 
@@ -198,32 +200,25 @@ final class TypedefInliner {
 						: null;
 	}
 
-	private static final Comparator<ASTNode> DESCENDING_START_POSITION = Comparator
-			.comparingInt(ASTNode::getStartPosition).reversed();
-
-	private String rewriteText(Path file, ASTNode root, Map<String, TypeDef> typeDefs) {
-		List<SimpleName> names = new ArrayList<>();
+	private String rewriteText(Path file, ASTNode root, Map<String, TypeDef> typeDefs) throws IOException {
+		int offset = root.getStartPosition();
+		MultiTextEdit edits = new MultiTextEdit();
 		root.accept(new ASTVisitor(true) {
 			@Override
 			public boolean visit(SimpleName node) {
-				if (replacement(node, typeDefs) != null) {
-					names.add(node);
+				String name = replacement(node, typeDefs);
+				if (name != null) {
+					edits.addChild(new ReplaceEdit(node.getStartPosition() - offset, node.getLength(), name));
 				}
 				return true;
 			}
 		});
-		StringBuilder text = new StringBuilder(javaSources.sources.get(file).substring(root.getStartPosition(),
-				root.getStartPosition() + root.getLength()));
-		names.sort(DESCENDING_START_POSITION);
-		for (SimpleName name : names) {
-			int start = name.getStartPosition() - root.getStartPosition();
-			text.replace(start, start + name.getLength(), replacement(name, typeDefs));
-		}
-		return text.toString();
+		String text = javaSources.sources.get(file).substring(offset, offset + root.getLength());
+		return GeneratedSources.applyEdit(new Document(text), edits);
 	}
 
 	private void copyDocumentationImports(TypeSource subclass, Path destinationFile, CompilationUnit destination,
-			ASTRewrite rewrite, Map<String, TypeDef> typeDefs) {
+			ASTRewrite rewrite, Map<String, TypeDef> typeDefs) throws IOException {
 		Set<String> names = new HashSet<>();
 		Set<String> packages = new HashSet<>();
 		Set<String> owners = new HashSet<>();
@@ -271,9 +266,7 @@ final class TypedefInliner {
 				|| !sub.modifiers().stream().allMatch(Modifier.class::isInstance)
 				|| sub.getModifiers() != base.getModifiers()
 				|| !sub.resolveBinding().getPackage().getName().equals(base.resolveBinding().getPackage().getName())
-				|| units.get(child.file()).types().size() != 1 || units.get(parent.file()).types().size() != 1
-				|| !child.file().getFileName().toString().equals(sub.getName().getIdentifier() + ".java")
-				|| !parent.file().getFileName().toString().equals(base.getName().getIdentifier() + ".java")) {
+				|| units.get(child.file()).types().size() != 1 || units.get(parent.file()).types().size() != 1) {
 			return "Typedef and superclass must be standalone top-level non-generic classes in the same package with matching modifiers; subclass annotations and interfaces are unsupported: ";
 		}
 		for (Object member : sub.bodyDeclarations()) {
