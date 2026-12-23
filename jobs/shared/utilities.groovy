@@ -166,7 +166,7 @@ def forEachGitSubmodule(Closure task) {
 	}
 }
 
-/** Returns the development branch of each submodule, as configured in the .gitmodules file, keyed by the submodule's path. */
+/** Returns the main development branch of each submodule, as configured in the .gitmodules file, keyed by the submodule's path. */
 def Map<String, String> gitSubmoduleBranches() {
 	def submoduleBranches = sh(script: '''git submodule --quiet foreach 'branch=$(git config --file "${toplevel}/.gitmodules" "submodule.${name}.branch") && echo "${sm_path} ${branch}"' ''', returnStdout: true)
 	return parseSubmoduleBranches(submoduleBranches)
