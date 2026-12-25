@@ -19,9 +19,7 @@ package org.eclipse.platform.jextract;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -29,16 +27,12 @@ import java.util.Map;
 
 import org.eclipse.jdt.core.JavaCore;
 import org.eclipse.jdt.core.ToolFactory;
-import org.eclipse.jdt.core.compiler.IProblem;
-import org.eclipse.jdt.core.dom.AST;
-import org.eclipse.jdt.core.dom.ASTParser;
 import org.eclipse.jdt.core.dom.CompilationUnit;
-import org.eclipse.jdt.core.dom.FileASTRequestor;
 import org.eclipse.jdt.core.dom.rewrite.ASTRewrite;
 import org.eclipse.jdt.core.formatter.CodeFormatter;
 import org.eclipse.jdt.core.formatter.DefaultCodeFormatterConstants;
-import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.Document;
+import org.eclipse.platform.cleanup.SourceTools;
 import org.eclipse.text.edits.TextEdit;
 
 final class GeneratedSources {
@@ -58,58 +52,21 @@ final class GeneratedSources {
 
 	private void readSources() throws IOException {
 		sources.clear();
-		try (var files = Files.walk(root)) {
-			for (Path file : files.filter(Files::isRegularFile).filter(p -> p.toString().endsWith(".java")).sorted()
-					.toList()) {
-				sources.put(file, Files.readString(file, StandardCharsets.UTF_8));
-			}
-		}
+		sources.putAll(SourceTools.read(List.of(root), StandardCharsets.UTF_8));
 	}
 
 	Map<Path, CompilationUnit> parse() throws IOException {
 		readSources();
-		Map<Path, CompilationUnit> units = new LinkedHashMap<>();
-		if (sources.isEmpty()) {
-			return units;
-		}
-		ASTParser parser = ASTParser.newParser(AST.getJLSLatest());
-		parser.setCompilerOptions(options);
-		parser.setResolveBindings(true);
-		parser.setEnvironment(new String[0], new String[] { root.toString() },
-				new String[] { StandardCharsets.UTF_8.name() }, true);
-		List<String> errors = new ArrayList<>();
-		String[] encodings = sources.keySet().stream().map(_ -> StandardCharsets.UTF_8.name()).toArray(String[]::new);
-		parser.createASTs(sources.keySet().stream().map(Path::toString).toArray(String[]::new), encodings,
-				new String[0], new FileASTRequestor() {
-					@Override
-					public void acceptAST(String path, CompilationUnit unit) {
-						for (IProblem problem : unit.getProblems()) {
-							if (problem.isError()) {
-								errors.add(path + ":" + problem.getSourceLineNumber() + ": " + problem.getMessage());
-							}
-						}
-						units.put(Path.of(path), unit);
-					}
-				}, null);
-		if (!errors.isEmpty()) {
-			throw new IOException("Cannot analyze generated bindings:\n" + String.join("\n", errors));
-		}
-		return units;
+		return SourceTools.parse(sources.keySet(), List.of(root), List.of(), StandardCharsets.UTF_8, options,
+				"Cannot analyze generated bindings:");
 	}
 
 	String rewrite(Path file, ASTRewrite rewrite) throws IOException {
-		Document document = new Document(sources.get(file));
-		return applyEdit(document, rewrite.rewriteAST(document, options));
+		return SourceTools.rewrite(file, sources.get(file), rewrite, options);
 	}
 
 	void apply(Map<Path, String> changes) throws IOException {
-		for (var entry : changes.entrySet()) {
-			if (entry.getValue() == null) {
-				Files.delete(entry.getKey());
-			} else {
-				Files.writeString(entry.getKey(), entry.getValue(), StandardCharsets.UTF_8);
-			}
-		}
+		SourceTools.apply(changes, StandardCharsets.UTF_8);
 	}
 
 	void enhance(String accessorStyle) throws IOException {
@@ -131,20 +88,11 @@ final class GeneratedSources {
 			if (edit == null) {
 				throw new IOException("Cannot format generated source: " + file);
 			}
-			String formatted = applyEdit(document, edit);
+			String formatted = SourceTools.applyEdit(document, edit);
 			if (!entry.getValue().equals(formatted)) {
 				changes.put(file, formatted);
 			}
 		}
 		apply(changes);
-	}
-
-	static String applyEdit(Document document, TextEdit edit) throws IOException {
-		try {
-			edit.apply(document);
-		} catch (BadLocationException e) {
-			throw new IOException("Cannot edit generated source", e);
-		}
-		return document.get();
 	}
 }

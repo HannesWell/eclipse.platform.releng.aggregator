@@ -45,6 +45,7 @@ import org.eclipse.jdt.core.dom.TypeDeclaration;
 import org.eclipse.jdt.core.dom.rewrite.ASTRewrite;
 import org.eclipse.jdt.core.dom.rewrite.ListRewrite;
 import org.eclipse.jface.text.Document;
+import org.eclipse.platform.cleanup.SourceTools;
 import org.eclipse.text.edits.MultiTextEdit;
 import org.eclipse.text.edits.ReplaceEdit;
 
@@ -214,7 +215,7 @@ final class TypedefInliner {
 			}
 		});
 		String text = javaSources.sources.get(file).substring(offset, offset + root.getLength());
-		return GeneratedSources.applyEdit(new Document(text), edits);
+		return SourceTools.applyEdit(new Document(text), edits);
 	}
 
 	private void copyDocumentationImports(TypeSource subclass, Path destinationFile, CompilationUnit destination,
